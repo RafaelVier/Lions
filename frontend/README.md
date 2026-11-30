@@ -46,17 +46,18 @@ Para usar a API real, coloque `VITE_USE_MOCKS=false` no `.env.local` e reinicie 
 
 ## Testar com o backend real
 
-O backend de referência está na branch `wip/onda1-servicos`. Todos os endpoints aparecem no Swagger: <http://localhost:8080/swagger-ui.html>.
+O backend atual vem da `main` e já está dentro desta branch, na pasta `backend/`. Todos os endpoints aparecem no Swagger: <http://localhost:8080/swagger-ui.html>.
 
-1. Em outra pasta, baixe e rode o backend (precisa do Java 21):
+1. Em um terminal, rode o backend (precisa do Java 21):
    ```bash
-   git clone -b wip/onda1-servicos https://github.com/RafaelVier/Lions.git lions-backend
-   cd lions-backend/backend
+   cd backend
    ./gradlew bootRun
    ```
    No Windows: `gradlew.bat bootRun`. Espere aparecer `Started ...Application`.
-2. No frontend, crie `frontend/.env.local` com `VITE_USE_MOCKS=false` e rode `npm run dev`.
+2. Em outro terminal, crie `frontend/.env.local` com `VITE_USE_MOCKS=false` e rode `npm run dev` na pasta `frontend`.
 3. Entre com `marcio` / `Lions@123` (administrador inicial do backend).
+
+Quando o backend mudar na `main`, alguém do front traz a atualização para a branch `frontend` (merge da `main`).
 
 O backend em modo dev usa banco em memória: tudo o que for cadastrado some quando ele é desligado.
 
