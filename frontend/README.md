@@ -2,7 +2,7 @@
 
 Frontend do sistema do banco ortopédico do Lions Clube de Medianeira, feito com React, TypeScript e Tailwind.
 
-Já tem a tela de login, o menu, as rotas protegidas e as páginas das outras telas (ainda vazias). Por enquanto o sistema usa dados de exemplo, então não precisa do backend rodando.
+Todas as telas dos requisitos (RF01 a RF15) estão prontas e conversam com o backend pelos `services/`. Por padrão o sistema usa dados de exemplo que seguem as mesmas regras do backend (bloqueios, renovação, fila, manutenção), então não precisa do backend rodando.
 
 Figma: <https://www.figma.com/design/PSJREjqnsyN5riXIEl8i58/Lions-Club?node-id=0-1>
 
@@ -92,14 +92,21 @@ O `npm run lint` e o `npm test` avisam se alguma dessas regras for quebrada.
 
 ## Como criar uma tela
 
-A rota, o item do menu e a página vazia de cada tela já existem. Use o login (`src/features/auth/` e `src/services/auth.service.ts`) como exemplo.
+Use uma tela pronta como exemplo (ex.: `src/features/maintenance/`).
 
-1. Confira se o tipo dos dados já existe em `src/types/api.ts`.
-2. Crie os dados de exemplo em `src/mocks/data/` e adicione no `src/mocks/store.ts`.
-3. Crie o service em `src/services/` (ex.: `waitlist.service.ts`), usando `config.useMocks` para escolher entre os dados de exemplo e a API.
-4. Crie um hook na pasta da tela com `useQuery` para ler os dados.
-5. Troque o `PagePlaceholder` da página pela tela de verdade.
-6. Rode `npm run check` antes de abrir o PR.
+1. Confira se o tipo dos dados já existe em `src/types/api.ts` (os filtros das listagens ficam no fim do arquivo).
+2. Crie os dados de exemplo em `src/mocks/data/` e adicione no `src/mocks/store.ts`. Regras compartilhadas (bloqueio, fila, renovação) ficam em `src/mocks/rules.ts`.
+3. Crie o service em `src/services/`, usando `config.useMocks` para escolher entre os dados de exemplo e a API.
+4. Leia os dados com `useQuery` e grave com `useRefreshingMutation` (é o `useAppMutation` que recarrega as telas depois de gravar).
+5. Use os componentes de `@/components/ui` (`PageHeader`, `Table`, `Modal`, `ReasonDialog`, `Tabs`, `SelectField`…).
+6. Registre a rota em `src/app/routes.tsx` (com `only(STAFF, ...)` ou `only(ADMIN, ...)` se o perfil Consulta não puder ver) e o item em `src/components/layout/navItems.ts`.
+7. Rode `npm run check` antes de abrir o PR.
+
+### Modo demonstração
+
+- Os dados de exemplo ficam em memória: recarregar a página volta tudo ao início.
+- O QR Code e o PDF do termo/relatórios são gerados no navegador só para demonstração; com a API real eles vêm do backend.
+- A leitura do QR pela câmera usa o `BarcodeDetector` do navegador (Chrome, Edge e Android). Nos outros navegadores, digita-se o número de patrimônio.
 
 ## Comandos
 
@@ -118,21 +125,26 @@ A rota, o item do menu e a página vazia de cada tela já existem. Use o login (
 2. Abra o PR para a branch `frontend`, não para a `main`.
 3. A `frontend` vai para a `main` quando o grupo fechar uma entrega.
 
-## Quem faz qual tela
+## Telas
 
-| Rota | Tela | RF | Responsável |
+| Rota | Tela | RF | Perfis |
 |---|---|---|---|
-| `/login` | Login | RF01 | pronta |
-| `/` | Painel | RF15 | |
-| `/estoque` | Lista do estoque | RF03 | |
-| `/estoque/novo` | Novo equipamento | RF03, RF04 | |
-| `/estoque/:patrimonio` | Detalhes do equipamento | RF03, RF05, RF07, RF08 | |
-| `/emprestimos` | Empréstimos | RF05 | |
-| `/relatorios` | Relatórios | RF11 | |
-| `/beneficiarios` | Beneficiários | RF02, RF09 | |
-| `/fila` | Fila de espera | RF06 | |
-| `/usuarios` | Usuários (só admin) | RF01 | |
-| `/ajuda` | Ajuda | RF14 | |
+| `/login` | Login | RF01 | todos |
+| `/` | Painel (ocupação, atrasos, fila, custos, volume) | RF15, RF14 | todos |
+| `/estoque` | Estoque, filtros e leitura de QR Code | RF03, RF04 | todos |
+| `/estoque/novo` | Novo equipamento e etiqueta QR | RF03, RF04 | admin, operador |
+| `/estoque/:patrimonio` | Detalhes, operações do item, histórico | RF03, RF04, RF05, RF07, RF08 | todos (Consulta só lê) |
+| `/emprestimos` | Empréstimos, termo PDF, assinatura, renovação, devolução e solicitações | RF05, RF07, RF10 | admin, operador |
+| `/manutencoes` | Manutenções, custos e preventivas | RF08 | admin, operador |
+| `/relatorios` | Relatórios PDF e CSV | RF11 | todos |
+| `/beneficiarios` | Beneficiários | RF02 | admin, operador |
+| `/beneficiarios/:id` | Dados, consentimento LGPD e histórico | RF02, RF09 | admin, operador |
+| `/fila` | Fila de espera e assistente de alocação | RF06, RF13 | admin, operador |
+| `/notificacoes` | Contatos manuais, histórico e resumo diário | RF12 | admin, operador |
+| `/usuarios` | Usuários e perfis | RF01 | admin |
+| `/configuracoes` | Parâmetros, prazos por tipo e auditoria | RF10 | admin |
+| `/conta` | Minha conta e troca de senha | RF01 | todos |
+| `/ajuda` | Ajuda, primeiros passos e assistente de dúvidas | RF13, RF14 | todos |
 
 ## Deploy (Infra)
 

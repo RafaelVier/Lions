@@ -38,19 +38,66 @@ function stubMatchMedia() {
 }
 
 describe('app layout', () => {
-  it('shows admin-only Usuários only to ROLE_ADMIN', () => {
+  // links do menu lateral (o topo e as telas também têm links)
+  function menuLinks(): string[] {
+    const aside = screen.getByRole('complementary');
+    return within(aside)
+      .getAllByRole('link')
+      .map((l) => l.textContent ?? '');
+  }
+
+  it('shows each profile only the menu items it can use', () => {
     const admin = renderApp('/', { role: 'ROLE_ADMIN' });
-    expect(screen.getAllByRole('link')).toHaveLength(9);
-    expect(screen.getByRole('link', { name: 'Usuários' })).toBeInTheDocument();
+    expect(menuLinks()).toEqual([
+      'Início',
+      'Estoque',
+      'Novo Item',
+      'Empréstimos',
+      'Manutenções',
+      'Relatórios',
+      'Beneficiários',
+      'Fila de espera',
+      'Usuários',
+      'Configurações',
+      'Ajuda',
+    ]);
     admin.unmount();
 
-    renderApp('/', { role: 'ROLE_OPERATOR' });
-    expect(screen.getAllByRole('link')).toHaveLength(8);
-    expect(screen.queryByRole('link', { name: 'Usuários' })).not.toBeInTheDocument();
+    const operator = renderApp('/', { role: 'ROLE_OPERATOR' });
+    expect(menuLinks()).toEqual([
+      'Início',
+      'Estoque',
+      'Novo Item',
+      'Empréstimos',
+      'Manutenções',
+      'Relatórios',
+      'Beneficiários',
+      'Fila de espera',
+      'Ajuda',
+    ]);
+    operator.unmount();
+
+    renderApp('/', { role: 'ROLE_VIEWER' });
+    expect(menuLinks()).toEqual(['Início', 'Estoque', 'Relatórios', 'Ajuda']);
   });
 
-  it('denies /usuarios to ROLE_VIEWER', () => {
-    renderApp('/usuarios', { role: 'ROLE_VIEWER' });
+  it.each([
+    '/usuarios',
+    '/configuracoes',
+    '/emprestimos',
+    '/beneficiarios',
+    '/fila',
+    '/estoque/novo',
+  ])('denies %s to ROLE_VIEWER', (path) => {
+    renderApp(path, { role: 'ROLE_VIEWER' });
+    expect(screen.getByText('Acesso negado')).toBeInTheDocument();
+  });
+
+  it('denies the admin-only pages to ROLE_OPERATOR', () => {
+    const users = renderApp('/usuarios', { role: 'ROLE_OPERATOR' });
+    expect(screen.getByText('Acesso negado')).toBeInTheDocument();
+    users.unmount();
+    renderApp('/configuracoes', { role: 'ROLE_OPERATOR' });
     expect(screen.getByText('Acesso negado')).toBeInTheDocument();
   });
 

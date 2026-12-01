@@ -13,6 +13,10 @@ const PAGES: [string, string][] = [
   ['/fila', 'Fila de espera'],
   ['/usuarios', 'Usuários'],
   ['/ajuda', 'Ajuda'],
+  ['/manutencoes', 'Manutenções'],
+  ['/notificacoes', 'Notificações'],
+  ['/configuracoes', 'Configurações'],
+  ['/conta', 'Minha conta'],
 ];
 
 describe('routes', () => {
