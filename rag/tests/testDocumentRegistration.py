@@ -12,6 +12,9 @@ class DocumentRepositoryStub(DocumentRepositoryPort):
     def __init__(self) -> None:
         self.documents: list[tuple[str, str, bytes]] = []
 
+    def findDocumentStatus(self, documentId: int) -> None:
+        raise NotImplementedError
+
     def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:
         self.documents.append((title, fileName, content))
         return DocumentRegistration(documentId=1, versionId=2, jobId=3, status="pendente")

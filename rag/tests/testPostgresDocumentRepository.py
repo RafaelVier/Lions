@@ -12,6 +12,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from ragservice.application.service.documentRegistrationService import DocumentRegistrationService
+from ragservice.domain.entity.documentStatus import DocumentStatus
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.infrastructure.config.settings import RagSettings
 from ragservice.infrastructure.persistence.database import createDatabaseEngine
@@ -93,3 +94,32 @@ def testRollsBackDocumentAndVersionWhenJobInsertFails(postgresEngine: Engine) ->
         ).one()
 
     assert counts == (0, 0, 0)
+
+
+def testFindsLatestDocumentVersionAndJob(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    registration = repository.registerDocument("Orientações", "original.txt", b"original")
+
+    with postgresEngine.begin() as connection:
+        versionId = connection.execute(
+            text(
+                "INSERT INTO document_versions (document_id, version_number, file_name, content) "
+                "VALUES (:documentId, 2, 'revisado.txt', :content) RETURNING id"
+            ),
+            {"documentId": registration.documentId, "content": b"revisado"},
+        ).scalar_one()
+        jobId = connection.execute(
+            text("INSERT INTO ingestion_jobs (version_id, status) VALUES (:versionId, 'pronto') RETURNING id"),
+            {"versionId": versionId},
+        ).scalar_one()
+
+    assert repository.findDocumentStatus(registration.documentId) == DocumentStatus(
+        documentId=registration.documentId,
+        title="Orientações",
+        versionId=versionId,
+        versionNumber=2,
+        fileName="revisado.txt",
+        jobId=jobId,
+        status="pronto",
+    )
+    assert repository.findDocumentStatus(registration.documentId + 1) is None

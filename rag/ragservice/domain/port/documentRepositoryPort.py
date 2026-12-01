@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 
 from ragservice.domain.entity.documentRegistration import DocumentRegistration
+from ragservice.domain.entity.documentStatus import DocumentStatus
 
 
 class DocumentPersistenceError(RuntimeError):
@@ -8,6 +9,10 @@ class DocumentPersistenceError(RuntimeError):
 
 
 class DocumentRepositoryPort(ABC):
+    @abstractmethod
+    def findDocumentStatus(self, documentId: int) -> DocumentStatus | None:
+        pass
+
     @abstractmethod
     def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:
         pass
