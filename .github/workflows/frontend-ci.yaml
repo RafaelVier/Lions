@@ -90,37 +90,31 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           if [[ -z "$DOCKERHUB_IMAGE" || -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
-      - name: Log in to Docker Hub
+            echo "::error::Configure FRONTEND_DOCKERHUB_IMAGE (ou DOCKERHUB_IMAGE) e DOCKERHUB_USERNAME nas Variables e DOCKERHUB_TOKEN nos Secrets."
+            exit 1
+          fi
 
+      # 9. Faz login no Docker Hub
+      - name: Log in to Docker Hub
         if: env.HAS_PACKAGE_JSON == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: docker/login-action@v4
-
         with:
-
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
 
       # 10. Faz build da imagem do front e publica no Docker Hub quando entra na branch padrão
       - name: Build and push Docker image
         if: env.HAS_PACKAGE_JSON == 'true'
-
         uses: docker/build-push-action@v7
-
         with:
-
           context: ./frontend
           push: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-
           tags: ${{ steps.docker-meta.outputs.tags }}
-
           labels: ${{ steps.docker-meta.outputs.labels }}
-
           cache-from: type=gha
-
           cache-to: type=gha,mode=max
 
-# 11. Conecta na VM via SSH e atualiza o serviço do front-end se ele já existir no Compose
+      # 11. Conecta na VM via SSH e atualiza o serviço 'frontend' se ele já existir no Compose
       - name: Deploy to VM via SSH
         if: env.HAS_PACKAGE_JSON == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: appleboy/ssh-action@v1.2.0
@@ -135,11 +129,10 @@ jobs:
 
             cd "${{ vars.DEPLOY_PATH }}"
 
-            # Verifica se o serviço já está declarado no docker-compose.yml da VM
-            if docker compose config --services | grep -qx "$SERVICE_NAME"; then
+            if [[ -f docker-compose.yml || -f compose.yaml ]] && docker compose config --services | grep -qx "$SERVICE_NAME"; then
               docker compose pull "$SERVICE_NAME"
               docker compose up -d --no-deps "$SERVICE_NAME"
               docker image prune -f
             else
-              echo "Serviço '$SERVICE_NAME' ainda não está no docker-compose.yml em ${{ vars.DEPLOY_PATH }}. Pulando deploy do container por enquanto."
+              echo "Compose ou serviço '$SERVICE_NAME' ainda não está pronto em ${{ vars.DEPLOY_PATH }}. Pulando deploy do container por enquanto."
             fi
