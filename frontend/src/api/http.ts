@@ -1,5 +1,6 @@
 import { REQUEST_TIMEOUT_MS, config } from '@/api/config';
 import { ApiError, GENERIC_ERROR_MESSAGE, NETWORK_ERROR_MESSAGE, toApiError } from '@/api/errors';
+import type { DownloadedFile } from '@/types/api';
 
 export interface HttpHooks {
   getToken(): string | null;
@@ -50,9 +51,58 @@ async function request<T>(
   body: unknown,
   options: RequestOptions = {},
 ): Promise<T> {
+  const res = await send(method, path, body, options, 'application/json');
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  if (text === '') return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    // 2xx sem JSON (ex.: NGINX devolvendo o index.html do front para /api)
+    throw new ApiError(res.status, 'Erro', GENERIC_ERROR_MESSAGE);
+  }
+}
+
+// Nome do arquivo do Content-Disposition (filename* UTF-8 tem preferência sobre filename).
+export function fileNameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const encoded = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      // nome malformado: tenta o filename simples
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/.exec(header);
+  return plain ? plain[1].trim() : fallback;
+}
+
+async function download(
+  path: string,
+  fallbackName: string,
+  options: RequestOptions = {},
+): Promise<DownloadedFile> {
+  const res = await send('GET', path, undefined, options, '*/*');
+  const blob = await res.blob();
+  return {
+    blob,
+    fileName: fileNameFromDisposition(res.headers.get('Content-Disposition'), fallbackName),
+  };
+}
+
+async function send(
+  method: string,
+  path: string,
+  body: unknown,
+  options: RequestOptions,
+  accept: string,
+): Promise<Response> {
   const authenticated = options.auth !== false;
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const headers: Record<string, string> = { Accept: accept };
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  // FormData: o navegador define o Content-Type com o boundary do multipart
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
 
   if (authenticated) {
     // Token explícito traz a própria credencial (ex.: o próprio refresh) e não espera a
@@ -70,7 +120,7 @@ async function request<T>(
     res = await fetch(config.apiUrl + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
       signal,
     });
   } catch (e) {
@@ -87,19 +137,15 @@ async function request<T>(
     }
     throw await toApiError(res);
   }
-
-  if (res.status === 204) return undefined as T;
-  const text = await res.text();
-  if (text === '') return undefined as T;
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    // 2xx sem JSON (ex.: NGINX devolvendo o index.html do front para /api)
-    throw new ApiError(res.status, 'Erro', GENERIC_ERROR_MESSAGE);
-  }
+  return res;
 }
 
 export const http = {
+  // Arquivos (PDF do termo, PNG do QR Code, relatórios): exigem o token, então não dá para usar
+  // um link direto; baixa o binário e a tela abre ou salva.
+  download,
+  postForm: <T>(path: string, form: FormData, options?: RequestOptions) =>
+    request<T>('POST', path, form, options),
   get: <T>(path: string, options?: RequestOptions) => request<T>('GET', path, undefined, options),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>('POST', path, body, options),
