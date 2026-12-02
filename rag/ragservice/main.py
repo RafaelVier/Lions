@@ -1,7 +1,42 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-app = FastAPI(title="Lions RAG")
+from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
+from ragservice.infrastructure.config.settings import RagSettings
+from ragservice.infrastructure.http.adminDocuments import (
+    handleDocumentPersistenceError,
+    handleRequestValidationError,
+    router as adminDocumentsRouter,
+)
+from ragservice.infrastructure.persistence.database import DatabaseConfigurationError, createDatabaseEngine
+from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    settings = RagSettings()
+    application.state.ragSettings = settings
+    try:
+        engine = createDatabaseEngine(settings)
+    except DatabaseConfigurationError:
+        engine = None
+
+    application.state.documentRepository = PostgresDocumentRepository(engine) if engine is not None else None
+    try:
+        yield
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+app = FastAPI(title="Lions RAG", lifespan=lifespan)
+app.include_router(adminDocumentsRouter)
+app.add_exception_handler(DocumentPersistenceError, handleDocumentPersistenceError)
+app.add_exception_handler(RequestValidationError, handleRequestValidationError)
 
 
 @app.get("/health/live")

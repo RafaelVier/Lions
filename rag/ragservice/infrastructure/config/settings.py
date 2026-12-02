@@ -23,6 +23,8 @@ class RagSettings(BaseSettings):
     chunkMaxTokens: int = Field(default=350, gt=0, alias="RAG_CHUNK_MAX_TOKENS")
     chunkOverlapTokens: int = Field(default=60, ge=0, alias="RAG_CHUNK_OVERLAP_TOKENS")
     databaseUrl: SecretStr | None = Field(default=None, alias="RAG_DATABASE_URL")
+    adminToken: SecretStr | None = Field(default=None, alias="RAG_ADMIN_TOKEN")
+    queryToken: SecretStr | None = Field(default=None, alias="RAG_QUERY_TOKEN")
 
     @model_validator(mode="after")
     def validateChunking(self) -> "RagSettings":
