@@ -51,3 +51,78 @@ export function maskCpf(cpf: string | null | undefined): string {
   const match = CPF.exec(value);
   return match ? `***.${match[2]}.${match[3]}-**` : '';
 }
+
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const INTEGER = new Intl.NumberFormat('pt-BR');
+const PERCENT = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+// 1234.5 → "R$ 1.234,50". Nulo vira "R$ 0,00".
+export function formatCurrency(value: number | null | undefined): string {
+  return BRL.format(value ?? 0).replace(/ /g, ' ');
+}
+
+export function formatNumber(value: number | null | undefined): string {
+  return INTEGER.format(value ?? 0);
+}
+
+// Taxa já em pontos percentuais (o backend manda 37.5 para 37,5%).
+export function formatPercent(value: number | null | undefined): string {
+  return `${PERCENT.format(value ?? 0)}%`;
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+// Data local de hoje no formato do backend (YYYY-MM-DD).
+export function todayIso(now: Date = new Date()): string {
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+// Data local deslocada em `days` dias (YYYY-MM-DD).
+export function isoDateOffset(days: number, now: Date = new Date()): string {
+  return todayIso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
+}
+
+function dayNumber(iso: string): number | null {
+  const match = LOCAL_DATE.exec(iso.slice(0, 10));
+  if (!match) return null;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86_400_000;
+}
+
+// Dias de hoje até a data (negativo = já passou). Nulo para data inválida.
+export function daysUntil(
+  isoDate: string | null | undefined,
+  now: Date = new Date(),
+): number | null {
+  if (!isoDate) return null;
+  const target = dayNumber(isoDate);
+  const today = dayNumber(todayIso(now));
+  return target === null || today === null ? null : target - today;
+}
+
+// "LCM-CR-0004 — Cadeira de Rodas · tam. P · Bom" (listas de escolha de equipamento).
+export function equipmentLabel(e: {
+  patrimonyNumber: string;
+  typeDescription: string;
+  size: string | null;
+  conditionDescription: string | null;
+}): string {
+  const details = [e.typeDescription, e.size ? `tam. ${e.size}` : null, e.conditionDescription]
+    .filter(Boolean)
+    .join(' · ');
+  return `${e.patrimonyNumber} — ${details}`;
+}
+
+// "vence hoje", "vence em 3 dias", "venceu há 2 dias".
+export function describeDue(isoDate: string | null | undefined, now: Date = new Date()): string {
+  const days = daysUntil(isoDate, now);
+  if (days === null) return '';
+  if (days === 0) return 'vence hoje';
+  if (days === 1) return 'vence amanhã';
+  if (days > 1) return `vence em ${days} dias`;
+  return days === -1 ? 'venceu ontem' : `venceu há ${-days} dias`;
+}
