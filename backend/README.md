@@ -8,21 +8,27 @@ Módulo backend do **OrtoEmpresta** (Banco Ortopédico do Lions Clube de Mediane
 
 ## ⚡ Como rodar
 
-Pré-requisito: **JDK 21**. O Gradle vem pelo wrapper (`./gradlew`; no Windows, `gradlew.bat`).
+Pré-requisitos: **JDK 21** e **Docker** (Compose v2). O Gradle vem pelo wrapper (`./gradlew`; no Windows, `gradlew.bat`).
 
 ```bash
 cd backend
-./gradlew bootRun     # perfil dev, H2 em memória
-./gradlew test        # suíte de testes (H2)
+docker compose -f compose.dev.yaml up -d   # PostgreSQL 17 em 127.0.0.1:5432 (bancos lionsdb e lionstest)
+./gradlew bootRun     # perfil dev, banco lionsdb
+./gradlew test        # suíte de testes, banco lionstest
 ./gradlew build       # compila, testa e gera o jar
 ```
 
+Todos os perfis usam **PostgreSQL 17** com o schema do Flyway (`db/migration`) e `ddl-auto: validate`.
+Os testes limpam o banco `lionstest` e reaplicam as migrations a cada contexto Spring; por segurança, só limpam
+bancos cujo nome termina em `test`. Para usar outro servidor nos testes: `LIONS_TEST_DATASOURCE_URL`,
+`LIONS_TEST_DATASOURCE_USERNAME` e `LIONS_TEST_DATASOURCE_PASSWORD`.
+
 - **Swagger UI:** http://localhost:8080/swagger-ui.html
-- **Console H2 (dev):** http://localhost:8080/h2-console (JDBC `jdbc:h2:mem:lionsdb`, usuário `sa`, senha vazia)
+- **Banco (dev):** `jdbc:postgresql://localhost:5432/lionsdb`, usuário `lions`, senha `lions`
 - **Administrador inicial:** `marcio` / `Lions@123` (configurável por `LIONS_ADMIN_USERNAME` / `LIONS_ADMIN_PASSWORD`)
 - **Perfis de acesso:** `ROLE_ADMIN`, `ROLE_OPERATOR`, `ROLE_VIEWER`
 
-## 🐘 Produção (PostgreSQL + Flyway)
+## 🐘 Produção (PostgreSQL 17 + Flyway)
 
 ```bash
 ./gradlew bootJar
@@ -36,13 +42,6 @@ java -jar build/libs/ortoempresta-backend-0.0.1-SNAPSHOT.jar
 O Flyway aplica `src/main/resources/db/migration` e o Hibernate só valida o schema (`ddl-auto: validate`).
 Para publicar no Docker Hub e fazer deploy via SSH pelo workflow manual, consulte
 [`infra/backend/README.md`](../infra/backend/README.md).
-O PostgreSQL na mesma VM é preparado pelo workflow **Database CI/CD**, descrito
-em [`infra/database/README.md`](../infra/database/README.md).
-
-Para rodar a suíte de testes contra um PostgreSQL vazio:
-
-```bash
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/<banco> SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver \
-SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD= SPRING_JPA_HIBERNATE_DDL_AUTO=validate \
-SPRING_FLYWAY_ENABLED=true ./gradlew cleanTest test
-```
+O PostgreSQL 17 roda em outro contêiner na mesma VM, na porta padrão `5432` (host `postgres` na rede
+`lions-internal`), preparado pelo workflow **Database CI/CD**, descrito em
+[`infra/database/README.md`](../infra/database/README.md).

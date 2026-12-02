@@ -54,9 +54,8 @@ muletas e outros itens) emprestados gratuitamente à comunidade.
 | **Gradle** | 8.14 (Kotlin DSL, via wrapper `./gradlew`) | Build e testes |
 | **Spring Boot** | 3.3.4 | Web, Validation, Data JPA, Security, Mail, Actuator |
 | **JJWT** | 0.12.6 | Tokens JWT HS256 (30 min, com `jti`) |
-| **H2** | runtime | Banco em memória (perfis `dev` e testes) |
-| **PostgreSQL** | 16 | Banco de produção (perfil `prod`) |
-| **Flyway** | 10.x | Migrations `V1__init_schema.sql` e `V2__frente_g_sessoes_sincronizacao.sql` |
+| **PostgreSQL** | 17 | Banco de todos os perfis (`dev`, testes e `prod`), porta padrão `5432` |
+| **Flyway** | 10.22 | Migrations `V1__init_schema.sql` e `V2__frente_g_sessoes_sincronizacao.sql` |
 | **Spring Cloud OpenFeign** | 2023.0.x | Consulta de CEP no ViaCEP |
 | **Springdoc OpenAPI** | 2.6.0 | Swagger UI com Bearer token |
 | **OpenPDF** | 2.0.3 | Termo de responsabilidade e relatórios em PDF |
@@ -122,7 +121,7 @@ backend/src/main/java/org/lions/backend/
 ### Rotas públicas (sem token)
 `POST /api/v1/auth/login` · `POST /api/v1/pedidos` · `POST /api/v1/emprestimos/renovacao-publica` ·
 `GET /api/v1/cep/{cep}` · `GET /api/v1/ajuda/publico` · `GET /api/v1/assistente/perguntas` ·
-Swagger (`/swagger-ui.html`, `/v3/api-docs`) · `GET /actuator/health` · `/h2-console` (só existe em `dev`).
+Swagger (`/swagger-ui.html`, `/v3/api-docs`) · `GET /actuator/health`.
 O termo **não** é público: download e assinatura exigem Admin/Operador.
 
 ### LGPD
@@ -211,20 +210,22 @@ mesmo do `Clock` da aplicação). Desligáveis com `lions.scheduling.enabled=fal
 
 ## 💻 9. Como executar
 
-Pré-requisito: **JDK 21** (ex.: `sdk install java 21.0.11-tem`). Não é preciso instalar o Gradle (use `./gradlew`;
-no Windows, `gradlew.bat`).
+Pré-requisitos: **JDK 21** (ex.: `sdk install java 21.0.11-tem`) e **Docker** com Compose v2. Não é preciso instalar
+o Gradle (use `./gradlew`; no Windows, `gradlew.bat`).
 
-### Desenvolvimento (perfil `dev`, padrão — H2 em memória)
+### Desenvolvimento (perfil `dev`, padrão — PostgreSQL 17 em contêiner)
 ```bash
 cd backend
+docker compose -f compose.dev.yaml up -d   # PostgreSQL 17 em 127.0.0.1:5432 (bancos lionsdb e lionstest)
 ./gradlew bootRun
 ```
-- Schema gerado pelo Hibernate; 5 equipamentos de exemplo e o admin inicial criados na subida.
-- Swagger: http://localhost:8080/swagger-ui.html · Console H2: http://localhost:8080/h2-console
-  (JDBC `jdbc:h2:mem:lionsdb`, usuário `sa`, senha vazia).
+- Schema aplicado pelo Flyway (o Hibernate só valida); 5 equipamentos de exemplo e o admin inicial criados na subida.
+  Os dados persistem no volume `lions-dev_postgres_dev_data` (`docker compose -f compose.dev.yaml down -v` apaga).
+- Swagger: http://localhost:8080/swagger-ui.html · Banco: `jdbc:postgresql://localhost:5432/lionsdb`
+  (usuário `lions`, senha `lions`).
 - Login: `marcio` / `Lions@123`.
 
-### Produção (perfil `prod` — PostgreSQL + Flyway)
+### Produção (perfil `prod` — PostgreSQL 17 + Flyway)
 ```bash
 cd backend
 ./gradlew bootJar
@@ -234,15 +235,17 @@ SPRING_DATASOURCE_USERNAME=<usuario> SPRING_DATASOURCE_PASSWORD=<senha> \
 LIONS_JWT_SECRET=<base64 de 256 bits ou mais> LIONS_ADMIN_PASSWORD=<senha forte> \
 java -jar build/libs/ortoempresta-backend-0.0.1-SNAPSHOT.jar
 ```
-O Flyway aplica `db/migration` (`V1`, `V2`) e o Hibernate só **valida** o mapeamento (`ddl-auto: validate`).
+Na VM, o PostgreSQL 17 roda em outro contêiner ([`infra/database`](../infra/database/README.md)) e o backend usa
+`jdbc:postgresql://postgres:5432/lionsdb`. O Flyway aplica `db/migration` (`V1`, `V2`) e o Hibernate só **valida** o
+mapeamento (`ddl-auto: validate`).
 Mudanças de schema entram como novas migrations (`V3__...`), nunca editando as existentes. Modelo de dados e
 mapeamento lógico → físico: [`docs/banco-de-dados/README.md`](banco-de-dados/README.md).
 
 ### Variáveis de ambiente
 | Variável | Padrão | Uso |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `dev` | `prod` para PostgreSQL + Flyway |
-| `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | `jdbc:postgresql://localhost:5432/lionsdb`, `postgres`, `postgres` | Banco (perfil `prod`) |
+| `SPRING_PROFILES_ACTIVE` | `dev` | `prod` em produção (logs reduzidos) |
+| `SPRING_DATASOURCE_URL` / `_USERNAME` / `_PASSWORD` | `jdbc:postgresql://localhost:5432/lionsdb`, `lions`, `lions` | Banco PostgreSQL 17 (todos os perfis) |
 | `TZ` | fuso do sistema | Use `America/Sao_Paulo`: datas, prazos e rotinas seguem o fuso do servidor |
 | `LIONS_SCHEDULING_ZONE` | vazio | Fuso explícito só para as rotinas agendadas |
 | `LIONS_JWT_SECRET` | chave de desenvolvimento | **Obrigatório trocar em produção** (Base64, ≥ 256 bits) |
@@ -260,13 +263,11 @@ mapeamento lógico → físico: [`docs/banco-de-dados/README.md`](banco-de-dados
 cd backend
 ./gradlew test
 ```
-Rodam em H2 com as rotinas desligadas. A mesma suíte roda contra PostgreSQL apontando para um banco vazio:
-```bash
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/<banco> SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.postgresql.Driver \
-SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD= SPRING_JPA_HIBERNATE_DDL_AUTO=validate \
-SPRING_FLYWAY_ENABLED=true ./gradlew cleanTest test
-```
-Estado em 24/11/2026: **239 testes verdes** em H2 e em PostgreSQL 16, incluindo o teste ponta a ponta pela API
+Rodam em PostgreSQL 17 (banco `lionstest` do `compose.dev.yaml`) com as rotinas desligadas. Cada contexto Spring
+limpa o schema e reaplica as migrations do Flyway; só bancos cujo nome termina em `test` podem ser limpos. Outro
+servidor: `LIONS_TEST_DATASOURCE_URL`, `LIONS_TEST_DATASOURCE_USERNAME`, `LIONS_TEST_DATASOURCE_PASSWORD`.
+
+Estado em 02/12/2026: **240 testes verdes** em PostgreSQL 17, incluindo o teste ponta a ponta pela API
 (`FluxoPontaAPontaIT`).
 
 ---

@@ -1,0 +1,29 @@
+# PostgreSQL 17 para desenvolvimento e testes locais, na porta padrão 5432 (somente em 127.0.0.1).
+#   docker compose -f compose.dev.yaml up -d
+# Cria o banco "lionsdb" (perfil dev) e o "lionstest" (./gradlew test), ambos com usuário/senha lions/lions.
+# Produção usa infra/database/compose.yaml, em outro contêiner na mesma VM.
+name: lions-dev
+
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lions
+      POSTGRES_PASSWORD: lions
+      POSTGRES_DB: lionsdb
+      TZ: America/Sao_Paulo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+      - ./scripts/dev-db-init.sql:/docker-entrypoint-initdb.d/10-lionstest.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U lions -d lionsdb']
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+volumes:
+  postgres_dev_data:

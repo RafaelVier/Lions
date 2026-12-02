@@ -24,6 +24,8 @@ jobs:
       SPRING_JPA_HIBERNATE_DDL_AUTO: validate
       SPRING_FLYWAY_ENABLED: 'true'
       POSTGRES_MIGRATIONS_TEST: 'true'
+      # Banco descartável do runner: os testes podem limpar e reaplicar o schema mesmo sem o sufixo "test".
+      LIONS_TEST_ALLOW_DATABASE_RESET: 'true'
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
