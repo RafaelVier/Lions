@@ -1,54 +1,15 @@
-import os
-from collections.abc import Iterator
-from contextlib import ExitStack
-from pathlib import Path
-from uuid import uuid4
-
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from sqlalchemy.schema import CreateSchema, DropSchema
 
 from ragservice.application.service.documentRegistrationService import DocumentRegistrationService
 from ragservice.domain.entity.documentStatus import DocumentStatus
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
-from ragservice.infrastructure.config.settings import RagSettings
-from ragservice.infrastructure.persistence.database import createDatabaseEngine
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
 from ragservice.main import app
-
-
-def dropTestSchema(engine: Engine, schemaName: str) -> None:
-    with engine.begin() as connection:
-        connection.execute(DropSchema(schemaName, cascade=True))
-
-
-@pytest.fixture
-def postgresEngine(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
-    databaseUrl = os.environ.get("RAG_TEST_DATABASE_URL")
-    if not databaseUrl:
-        pytest.skip("Defina RAG_TEST_DATABASE_URL para rodar com PostgreSQL.")
-
-    schemaName = f"rag_test_{uuid4().hex}"
-    with ExitStack() as cleanup:
-        baseEngine = createDatabaseEngine(RagSettings(databaseUrl=databaseUrl))
-        cleanup.callback(baseEngine.dispose)
-        with baseEngine.begin() as connection:
-            connection.execute(CreateSchema(schemaName))
-        cleanup.callback(dropTestSchema, baseEngine, schemaName)
-
-        testUrl = baseEngine.url.update_query_dict({"options": f"-csearch_path={schemaName}"})
-        isolatedUrl = testUrl.render_as_string(hide_password=False)
-        engine = createDatabaseEngine(RagSettings(databaseUrl=isolatedUrl))
-        cleanup.callback(engine.dispose)
-
-        monkeypatch.setenv("RAG_DATABASE_URL", isolatedUrl)
-        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-        command.upgrade(config, "head")
-        yield engine
 
 
 def testPersistsOriginalAndPendingJobAfterReconnecting(postgresEngine: Engine) -> None:
@@ -155,3 +116,27 @@ def testUploadsAndGetsDocumentAfterApplicationRestart(
             {"versionId": registration["versionId"]},
         ).scalar_one()
     assert original == content
+
+
+@pytest.mark.parametrize("postgresEngine", ["0001"], indirect=True)
+def testUpgradesPendingDocumentsFromInitialSchema(postgresEngine: Engine, alembicConfig: Config) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    existing = repository.registerDocument("Orientações", "base.txt", b"original")
+
+    command.upgrade(alembicConfig, "head")
+    new = repository.registerDocument("Regras", "regras.txt", b"novo")
+
+    with postgresEngine.connect() as connection:
+        jobs = connection.execute(text(
+            "SELECT id, status, attempt_count, next_attempt_at IS NOT NULL, prepared_at, preparation_spec "
+            "FROM ingestion_jobs ORDER BY id"
+        )).all()
+        stored = connection.execute(text(
+            "SELECT content FROM document_versions WHERE id = :versionId"
+        ), {"versionId": existing.versionId}).scalar_one()
+
+    assert jobs == [
+        (existing.jobId, "pendente", 0, True, None, None),
+        (new.jobId, "pendente", 0, True, None, None),
+    ]
+    assert stored == b"original"
