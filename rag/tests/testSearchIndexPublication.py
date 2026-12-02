@@ -1,0 +1,185 @@
+from dataclasses import asdict, replace
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+from ragservice.application.service.indexPublisher import IndexPublisher
+from ragservice.domain.entity.documentChunk import DocumentChunk
+from ragservice.domain.entity.documentRegistration import DocumentRegistration
+from ragservice.domain.entity.ingestion import PreparedDocument, PreparationSpec
+from ragservice.domain.entity.search import IndexedVector, IndexGeneration, ScoredChunk, SearchVersion
+from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
+from ragservice.domain.port.searchIndexPort import SearchIndexError
+from ragservice.infrastructure.index.faissIndexStorage import FaissIndexStorage
+from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
+from ragservice.infrastructure.persistence.postgresIngestionRepository import PostgresIngestionRepository
+from ragservice.infrastructure.persistence.postgresSearchRepository import PostgresSearchRepository
+
+
+SPEC = PreparationSpec("e5", "revisao-teste", 350, 60)
+SPEC_DATA = asdict(SPEC)
+
+
+def vector(axis: int = 0) -> np.ndarray:
+    result = np.zeros(384, dtype=np.float32)
+    result[axis] = 1
+    return result
+
+
+def prepareDocument(
+    engine: Engine, title: str = "Guia", specification: PreparationSpec = SPEC,
+) -> DocumentRegistration:
+    registration = PostgresDocumentRepository(engine).registerDocument(title, "guia.txt", b"texto")
+    ingestion = PostgresIngestionRepository(engine)
+    job = ingestion.claimJob()
+    assert job is not None and job.jobId == registration.jobId
+    assert ingestion.completePreparation(job, PreparedDocument(
+        [DocumentChunk("texto", 0, None, 0, 5, 1)], vector().reshape(1, -1), specification,
+    ))
+    return registration
+
+
+def testPersistsExactRankingWithStableIdsAndRejectsInvalidFiles(indexDirectory: Path) -> None:
+    storage = FaissIndexStorage(indexDirectory)
+    snapshot = storage.build([
+        IndexedVector(40, 1, vector(1).astype("<f4").tobytes()),
+        IndexedVector(80, 2, vector(0).astype("<f4").tobytes()),
+    ], SPEC_DATA)
+    assert snapshot.search(vector(), 5) == [ScoredChunk(80, 1.0), ScoredChunk(40, 0.0)]
+
+    loaded = storage.load(snapshot.generation, [40, 80])
+    assert loaded is not None and loaded.search(vector(), 5) == snapshot.search(vector(), 5)
+    assert storage.load(snapshot.generation, [40, 99]) is None
+    storage.indexPath(snapshot.generation.generationId).write_bytes(b"corrompido")
+    assert storage.load(snapshot.generation, [40, 80]) is None
+
+
+@pytest.mark.parametrize("damage", ["ausente", "corrompido"])
+def testRecoversGenerationFromStoredVectors(
+    postgresEngine: Engine, indexDirectory: Path, damage: str,
+) -> None:
+    prepared = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    storage = FaissIndexStorage(indexDirectory)
+    publisher = IndexPublisher(repository, storage, SPEC_DATA)
+
+    publisher.refresh()
+    original = publisher.snapshot()
+    assert original is not None
+    found = original.search(vector(), 3)
+    assert len(found) == 1 and found[0].score == 1.0
+    status = PostgresDocumentRepository(postgresEngine).findDocumentStatus(prepared.documentId)
+    assert status is not None and (status.status, status.processingStage) == ("pronto", None)
+
+    restarted = IndexPublisher(repository, storage, SPEC_DATA)
+    restarted.refresh()
+    loaded = restarted.snapshot()
+    assert loaded is not None and loaded.generation == original.generation
+    path = storage.indexPath(original.generation.generationId)
+    if damage == "ausente":
+        path.unlink()
+    else:
+        path.write_bytes(b"corrompido")
+
+    recovery = IndexPublisher(repository, storage, SPEC_DATA)
+    recovery.refresh()
+    rebuilt = recovery.snapshot()
+    assert rebuilt is not None and rebuilt.generation.generationId != original.generation.generationId
+    assert rebuilt.search(vector(), 3) == found
+    assert repository.readCatalog().generation == rebuilt.generation
+
+
+def testBuildsValidEmptyGeneration(postgresEngine: Engine, indexDirectory: Path) -> None:
+    repository = PostgresSearchRepository(postgresEngine)
+    storage = FaissIndexStorage(indexDirectory)
+    publisher = IndexPublisher(repository, storage, SPEC_DATA)
+    publisher.refresh()
+
+    snapshot = publisher.snapshot()
+    assert snapshot is not None and snapshot.search(vector(), 5) == []
+    assert storage.load(snapshot.generation, []) is not None
+
+
+def testRollsBackActivationWhenPromotionFails(postgresEngine: Engine, indexDirectory: Path) -> None:
+    registration = prepareDocument(postgresEngine)
+    with postgresEngine.begin() as connection:
+        connection.execute(text(
+            "ALTER TABLE ingestion_jobs ADD CONSTRAINT test_no_ready CHECK (status <> 'pronto')"
+        ))
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+
+    with pytest.raises(DocumentPersistenceError):
+        publisher.refresh()
+
+    assert publisher.snapshot() is None
+    catalog = repository.readCatalog()
+    assert catalog.generation is None and catalog.activeVersions == []
+    assert catalog.preparedVersions[0].versionId == registration.versionId
+    assert len(list(indexDirectory.glob("index-*.faiss"))) == 1
+
+
+def testLoadsPublishedGenerationAfterInterruptedSwap(
+    postgresEngine: Engine, indexDirectory: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    storage = FaissIndexStorage(indexDirectory)
+    interrupted = IndexPublisher(repository, storage, SPEC_DATA)
+    activate = repository.activate
+
+    def activateThenInterrupt(generation, versions, expectedGenerationId):
+        assert activate(generation, versions, expectedGenerationId)
+        raise DocumentPersistenceError("Interrupção de teste.")
+
+    monkeypatch.setattr(repository, "activate", activateThenInterrupt)
+    with pytest.raises(DocumentPersistenceError):
+        interrupted.refresh()
+    assert interrupted.snapshot() is None
+
+    generation = repository.readCatalog().generation
+    assert generation is not None
+    restarted = IndexPublisher(repository, storage, SPEC_DATA)
+    restarted.refresh()
+    snapshot = restarted.snapshot()
+    assert snapshot is not None and snapshot.generation == generation
+    assert len(snapshot.search(vector(), 5)) == 1
+
+
+def testPreservesCompatibleGenerationWhenNewDocumentHasDifferentSpec(
+    postgresEngine: Engine, indexDirectory: Path,
+) -> None:
+    prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    valid = publisher.snapshot()
+    assert valid is not None
+    incompatible = prepareDocument(postgresEngine, "Outro", replace(SPEC, modelRevision="outra"))
+
+    with pytest.raises(SearchIndexError, match="compatíveis"):
+        publisher.refresh()
+
+    assert publisher.snapshot() is valid
+    assert repository.readCatalog().generation == valid.generation
+    status = PostgresDocumentRepository(postgresEngine).findDocumentStatus(incompatible.documentId)
+    assert status is not None and status.processingStage == "aguardando_indexacao"
+
+
+def testRejectsActivationFromStaleGeneration(postgresEngine: Engine, indexDirectory: Path) -> None:
+    registration = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    versions = [SearchVersion(registration.documentId, registration.versionId, SPEC_DATA)]
+    generation = FaissIndexStorage(indexDirectory).build(
+        repository.readVectors([registration.versionId]), SPEC_DATA,
+    ).generation
+    assert repository.activate(generation, versions, None)
+
+    stale = IndexGeneration(uuid4(), "a" * 64, 0, SPEC_DATA)
+    assert repository.activate(stale, [], None) is False
+    assert repository.readCatalog().activeVersions == versions
+    assert repository.readCatalog().generation == generation

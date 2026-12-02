@@ -2,6 +2,7 @@ import os
 from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,12 @@ from ragservice.infrastructure.config.settings import RagSettings
 from ragservice.infrastructure.persistence.database import createDatabaseEngine
 
 RUN_MODEL_TESTS_VARIABLE = "RAG_RUN_MODEL_TESTS"
+
+
+@pytest.fixture
+def indexDirectory() -> Iterator[Path]:
+    with TemporaryDirectory(prefix="lions-rag-faiss-") as directory:
+        yield Path(directory)
 
 
 @pytest.fixture
