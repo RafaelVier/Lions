@@ -145,3 +145,17 @@ def testRealTokenCounterKeepsChunksWithinModelLimit(realModel) -> None:
         realTokens = counter.countTokens([chunk.text])[0]
         assert realTokens <= adapter.maxPassageTokens()
         assert realTokens == pytest.approx(chunk.tokenCount, rel=0.05)
+
+
+@pytest.mark.model
+def testRealModelKeepsAllTextFromLongContinuousInput(realModel) -> None:
+    adapter = E5EmbeddingAdapter(realModel, batchSize=8)
+    counter = E5TokenCounter(realModel.tokenizer)
+    text = "ortopedia" * 400
+    chunker = ChunkingService(counter, maxTokens=350, overlapTokens=60, passageFits=adapter.passageFits)
+
+    assert not adapter.passageFits(text)
+    chunks = chunker.splitSections(sectionsFromText(text))
+
+    assert "".join(chunk.text for chunk in chunks) == text
+    assert all(adapter.passageFits(chunk.text) and 0 < chunk.tokenCount <= 350 for chunk in chunks)

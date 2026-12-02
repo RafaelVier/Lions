@@ -14,7 +14,7 @@ class WordTokenCounter(TokenCounterPort):
 
     def countTokens(self, texts: list[str]) -> list[int]:
         self.calls += 1
-        return [self.longWordTokens if len(text) > 30 else 1 for text in texts]
+        return [sum(self.longWordTokens if len(word) > 30 else 1 for word in text.split()) for text in texts]
 
 
 def createService(maxTokens: int, overlapTokens: int = 0, counter: TokenCounterPort | None = None) -> ChunkingService:
@@ -102,7 +102,7 @@ def testKeepsPagesSeparatedAndSkipsBlankPages() -> None:
     assert [chunk.chunkIndex for chunk in chunks] == [0, 1]
 
 
-def testKeepsLongWordInOwnChunk() -> None:
+def testSplitsLongWordAndPreservesItsOffsets() -> None:
     longWord = "x" * 40
     counter = WordTokenCounter(longWordTokens=10)
 
@@ -110,18 +110,28 @@ def testKeepsLongWordInOwnChunk() -> None:
         sectionsFromText(f"antes {longWord} depois")
     )
 
-    assert [chunk.text for chunk in chunks] == ["antes", longWord, "depois"]
-    assert chunks[1].tokenCount == 10
+    assert [chunk.text for chunk in chunks] == ["antes", "x" * 20, "x" * 20, "depois"]
+    assert all(0 < chunk.tokenCount <= 4 for chunk in chunks)
+    assert chunks[1].endOffset == chunks[2].startOffset
 
 
-def testCountsTokensOncePerSection() -> None:
+def testBatchesExactTokenValidationPerSection() -> None:
     counter = WordTokenCounter()
 
     createService(maxTokens=3, overlapTokens=1, counter=counter).splitSections(
         [DocumentSection(numberedWords(20), 1), DocumentSection(numberedWords(20), 2)]
     )
 
-    assert counter.calls == 2
+    assert counter.calls == 4
+
+
+def testSubdividesUsingModelBudgetEvenWhenTextFitsConfiguredLimit() -> None:
+    chunker = ChunkingService(WordTokenCounter(), 10, 0, passageFits=lambda text: len(text) <= 5)
+    chunks = chunker.splitSections(sectionsFromText("antes depois"))
+
+    assert [(chunk.text, chunk.startOffset, chunk.endOffset) for chunk in chunks] == [
+        ("antes", 0, 5), ("dep", 6, 9), ("ois", 9, 12),
+    ]
 
 
 def testReturnsNoChunksForEmptyText() -> None:

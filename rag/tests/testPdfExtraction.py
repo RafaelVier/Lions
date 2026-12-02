@@ -4,6 +4,8 @@ import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from ragservice.domain.port.documentExtractorPort import DocumentExtractionError
+from ragservice.infrastructure.extraction.documentExtractor import DocumentExtractor
 from ragservice.infrastructure.extraction.documentLimits import MAX_DOCUMENT_SIZE_BYTES
 from ragservice.infrastructure.extraction.pdfExtraction import (
     PdfExtractionError,
@@ -46,6 +48,17 @@ def testPreservesPageOrderAndBlankPages() -> None:
     pageTexts = ["", "Primeira página com texto", "", "Segunda página com texto", ""]
 
     assert extractPdfPages(createPdf(pageTexts)) == pageTexts
+
+
+def testDocumentExtractorReportsOriginalPdfPageNumbers() -> None:
+    sections = DocumentExtractor().extractSections("base.PDF", createPdf(["", "Orientações", "", "Prazo"]))
+
+    assert [(section.pageNumber, section.text) for section in sections] == [(2, "Orientações"), (4, "Prazo")]
+
+
+def testDocumentExtractorRejectsPdfWithoutText() -> None:
+    with pytest.raises(DocumentExtractionError, match="texto extraível"):
+        DocumentExtractor().extractSections("base.pdf", createPdf([""]))
 
 
 @pytest.mark.parametrize("content", [b"", b"texto", b"%PDF-1.7\ntruncado"])

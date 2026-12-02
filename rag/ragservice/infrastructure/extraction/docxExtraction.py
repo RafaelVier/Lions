@@ -5,6 +5,7 @@ from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
+from lxml.etree import XMLSyntaxError
 
 from ragservice.infrastructure.extraction.documentLimits import (
     MAX_DOCUMENT_SIZE_BYTES,
@@ -39,7 +40,7 @@ def extractDocxText(content: bytes) -> str:
         ]
     except DocxExtractionError:
         raise
-    except (BadZipFile, PackageNotFoundError, KeyError, ValueError) as exc:
+    except (BadZipFile, PackageNotFoundError, XMLSyntaxError, KeyError, ValueError) as exc:
         raise DocxExtractionError("O arquivo DOCX é inválido.") from exc
 
     text = "\n".join(paragraphTexts)

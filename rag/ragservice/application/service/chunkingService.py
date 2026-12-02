@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ragservice.domain.entity.documentChunk import DocumentChunk
@@ -25,7 +26,10 @@ class TextWord:
 
 class ChunkingService:
 
-    def __init__(self, tokenCounterPort: TokenCounterPort, maxTokens: int, overlapTokens: int):
+    def __init__(
+        self, tokenCounterPort: TokenCounterPort, maxTokens: int, overlapTokens: int,
+        passageFits: Callable[[str], bool] | None = None,
+    ) -> None:
         if maxTokens <= 0:
             raise ChunkingError("O tamanho máximo do trecho deve ser positivo.")
         if overlapTokens < 0 or overlapTokens >= maxTokens:
@@ -34,6 +38,7 @@ class ChunkingService:
         self.tokenCounterPort = tokenCounterPort
         self.maxTokens = maxTokens
         self.overlapTokens = overlapTokens
+        self.passageFits = passageFits
 
     def splitSections(self, sections: list[DocumentSection]) -> list[DocumentChunk]:
         chunks: list[DocumentChunk] = []
@@ -51,18 +56,59 @@ class ChunkingService:
 
     def splitText(self, text: str) -> list[tuple[int, int, int]]:
         words = self.findWords(text)
-        ranges: list[tuple[int, int, int]] = []
+        ranges: list[tuple[int, int]] = []
         first = 0
 
         while first < len(words):
             last = self.findLastWord(words, first)
-            tokenCount = sum(word.tokenCount for word in words[first:last + 1])
-            ranges.append((words[first].start, words[last].end, tokenCount))
+            ranges.append((words[first].start, words[last].end))
             if last == len(words) - 1:
                 break
             first = self.findNextFirstWord(words, first, last)
 
-        return ranges
+        if not ranges:
+            return []
+
+        exactCounts = self.tokenCounterPort.countTokens([text[start:end] for start, end in ranges])
+        if len(exactCounts) != len(ranges):
+            raise ChunkingError("O contador de tokens retornou uma quantidade inválida.")
+
+        fittedRanges: list[tuple[int, int, int]] = []
+        for (start, end), count in zip(ranges, exactCounts):
+            fittedRanges.extend(self.fitRange(text, start, end, count))
+        return fittedRanges
+
+    def fitRange(self, text: str, start: int, end: int, tokenCount: int) -> list[tuple[int, int, int]]:
+        if 0 < tokenCount <= self.maxTokens and (self.passageFits is None or self.passageFits(text[start:end])):
+            return [(start, end, tokenCount)]
+        if tokenCount <= 0 or end - start <= 1:
+            raise ChunkingError("O trecho contém texto que não cabe no limite de tokens configurado.")
+
+        # Procura espaços perto do meio para garantir progresso também em palavras longas.
+        middle = (start + end) // 2
+        margin = (end - start) // 4
+        low, high = max(start + 1, middle - margin), min(end, middle + margin + 1)
+        split = min(
+            (position for position in range(low, high) if text[position].isspace()),
+            key=lambda position: abs(position - middle), default=middle,
+        )
+        slices = []
+        for left, right in ((start, split), (split, end)):
+            while left < right and text[left].isspace():
+                left += 1
+            while right > left and text[right - 1].isspace():
+                right -= 1
+            if left < right:
+                slices.append((left, right))
+
+        counts = self.tokenCounterPort.countTokens([text[left:right] for left, right in slices])
+        if len(counts) != len(slices):
+            raise ChunkingError("O contador de tokens retornou uma quantidade inválida.")
+        return [
+            fitted
+            for (left, right), count in zip(slices, counts)
+            for fitted in self.fitRange(text, left, right, count)
+        ]
 
     def findWords(self, text: str) -> list[TextWord]:
         matches = list(WORD_PATTERN.finditer(text))

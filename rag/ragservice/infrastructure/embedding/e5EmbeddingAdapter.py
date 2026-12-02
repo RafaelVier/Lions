@@ -35,6 +35,10 @@ class E5EmbeddingAdapter(EmbeddingPort):
         if maxTokens > self.maxPassageTokens():
             raise EmbeddingError("O tamanho máximo do trecho excede o limite do modelo de embeddings.")
 
+    def passageFits(self, text: str) -> bool:
+        encoded = self.model.tokenizer([PASSAGE_PREFIX + text], add_special_tokens=True, truncation=False)
+        return len(encoded["input_ids"][0]) <= E5_MAX_SEQUENCE_LENGTH
+
     def embedPassages(self, texts: list[str]) -> np.ndarray:
         if not texts:
             raise EmbeddingError("Informe ao menos um trecho para gerar embeddings.")
