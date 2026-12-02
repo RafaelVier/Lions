@@ -26,6 +26,8 @@ class RagSettings(BaseSettings):
     adminToken: SecretStr | None = Field(default=None, alias="RAG_ADMIN_TOKEN")
     queryToken: SecretStr | None = Field(default=None, alias="RAG_QUERY_TOKEN")
     ingestionEnabled: bool = Field(default=False, alias="RAG_INGESTION_ENABLED")
+    searchEnabled: bool = Field(default=False, alias="RAG_SEARCH_ENABLED")
+    faissIndexDir: Path | None = Field(default=None, alias="RAG_FAISS_INDEX_DIR")
 
     @model_validator(mode="after")
     def validateChunking(self) -> "RagSettings":

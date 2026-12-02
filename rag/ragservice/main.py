@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, status
 from fastapi.exceptions import RequestValidationError
@@ -13,8 +14,13 @@ from ragservice.infrastructure.http.adminDocuments import (
     handleRequestValidationError,
     router as adminDocumentsRouter,
 )
+from ragservice.infrastructure.http.searchDocuments import router as searchDocumentsRouter
 from ragservice.infrastructure.persistence.database import DatabaseConfigurationError, createDatabaseEngine
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
+
+if TYPE_CHECKING:
+    from ragservice.application.service.indexPublisher import IndexPublisher
+    from ragservice.application.service.ingestionWorker import IngestionWorker
 
 
 @asynccontextmanager
@@ -27,22 +33,39 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         engine = None
 
     application.state.documentRepository = PostgresDocumentRepository(engine) if engine is not None else None
-    worker = None
-    workerTask = None
+    application.state.searchService = None
+    workers: list[IngestionWorker | IndexPublisher] = []
+    tasks: list[asyncio.Task[None]] = []
     try:
-        if settings.ingestionEnabled:
+        if settings.ingestionEnabled or settings.searchEnabled:
             if engine is None:
-                raise RuntimeError("Configure RAG_DATABASE_URL para habilitar a ingestão.")
-            from ragservice.infrastructure.config.ingestionRuntime import createIngestionWorker
+                raise RuntimeError("Configure RAG_DATABASE_URL para habilitar a ingestão ou a busca.")
 
-            worker = await asyncio.to_thread(createIngestionWorker, settings, engine)
-            workerTask = asyncio.create_task(worker.run())
+            from ragservice.infrastructure.config.embeddingRuntime import createEmbeddingRuntime
+
+            indexDirectory = None
+            if settings.searchEnabled:
+                from ragservice.infrastructure.config.searchRuntime import createSearchRuntime, searchIndexDirectory
+
+                indexDirectory = searchIndexDirectory(settings)
+            runtime = await asyncio.to_thread(createEmbeddingRuntime, settings)
+            if settings.ingestionEnabled:
+                from ragservice.infrastructure.config.ingestionRuntime import createIngestionWorker
+
+                workers.append(await asyncio.to_thread(createIngestionWorker, settings, engine, runtime))
+            if indexDirectory is not None:
+                publisher, service = await asyncio.to_thread(createSearchRuntime, engine, indexDirectory, runtime)
+                workers.append(publisher)
+                application.state.searchService = service
+            tasks = [asyncio.create_task(worker.run()) for worker in workers]
         yield
     finally:
         try:
-            if worker is not None and workerTask is not None:
+            for worker in workers:
                 worker.stop()
-                await workerTask
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for task in tasks:
+                task.result()
         finally:
             if engine is not None:
                 engine.dispose()
@@ -50,6 +73,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Lions RAG", lifespan=lifespan)
 app.include_router(adminDocumentsRouter)
+app.include_router(searchDocumentsRouter)
 app.add_exception_handler(DocumentPersistenceError, handleDocumentPersistenceError)
 app.add_exception_handler(RequestValidationError, handleRequestValidationError)
 

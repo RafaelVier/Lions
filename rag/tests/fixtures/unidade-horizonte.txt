@@ -1,0 +1,26 @@
+GUIA DE TESTE DO RAG — UNIDADE HORIZONTE
+Material fictício para uso exclusivo em ambiente de teste.
+
+1. Retirada de equipamentos
+
+A retirada acontece no Balcão Jacarandá, às terças e quintas-feiras, das 9h às 11h. O balcão fica próximo à entrada principal. A confirmação de retirada usa o código RET-Q7. Ao chegar, a pessoa informa que veio buscar o equipamento e apresenta a confirmação da reserva. A equipe confere a etiqueta da unidade antes de entregar o item.
+
+Se a retirada precisar mudar de dia, a equipe oferece outro horário disponível no calendário do Balcão Jacarandá. O registro de saída indica a data da retirada efetiva. Essa data serve de referência para anotar o prazo de devolução.
+
+2. Prazo inicial e renovação
+
+O prazo inicial é de 17 dias corridos. A contagem começa no dia seguinte à retirada. A data de devolução fica registrada no comprovante de saída. Cada empréstimo admite uma única renovação de 8 dias corridos.
+
+O pedido de renovação precisa chegar com pelo menos 2 dias úteis de antecedência em relação ao vencimento. A equipe confere o calendário e envia uma confirmação com a nova data. O prazo original continua valendo enquanto o pedido aguarda confirmação. Depois da confirmação, a data atualizada deve ser consultada no comprovante de renovação.
+
+3. Devolução de equipamentos
+
+A devolução é feita no Balcão Ipê Azul, pela entrada lateral. O atendimento de devolução acontece às segundas e quartas-feiras, das 14h às 16h. O código usado para registrar a devolução é DEV-L3.
+
+A equipe registra a chegada do item, confere a etiqueta e entrega um comprovante de recebimento. Se o equipamento chegar acompanhado de acessórios registrados na saída, eles são conferidos no mesmo atendimento. O comprovante de recebimento registra a data da entrega e o balcão que recebeu o material.
+
+4. Registro de ocorrências
+
+Se a etiqueta se soltar ou o equipamento apresentar avaria, a pessoa abre um registro com o código MAN-27. O aviso deve ser feito em até 24 horas após perceber o problema. O registro descreve o que foi observado e informa qual equipamento está envolvido.
+
+A equipe usa o registro para identificar a ocorrência e orientar a próxima etapa do atendimento. Quando houver uma devolução agendada, a pessoa informa no Balcão Ipê Azul que já existe um registro aberto. O comprovante de recebimento e o código da ocorrência ajudam a equipe a localizar o atendimento.

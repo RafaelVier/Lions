@@ -69,9 +69,9 @@ A aplicação segue os princípios de separação de responsabilidades do DDD co
 
 ### rag
 
-Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. Quando a ingestão está habilitada, o trabalhador prepara os trechos e grava os vetores do E5 no PostgreSQL.
+Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. Quando a ingestão está habilitada, o trabalhador prepara os trechos e grava os vetores do E5 no PostgreSQL. Com a busca habilitada, o FAISS indexa as versões preparadas e a API devolve os trechos originais com suas fontes, sem usar uma LLM.
 
-Na pasta `rag`, configure `RAG_DATABASE_URL` com a URL do PostgreSQL do RAG e `RAG_ADMIN_TOKEN` com um token dedicado à administração. `RAG_QUERY_TOKEN` é opcional e, quando configurado, deve ter um valor diferente. Para o uso local, guarde essas variáveis em um `.env` protegido. Aplique a migração uma vez durante a instalação e inicie o serviço com o `uv`.
+Na pasta `rag`, configure `RAG_DATABASE_URL` com a URL do PostgreSQL do RAG e `RAG_ADMIN_TOKEN` com um token dedicado à administração. Para o uso local, guarde essas variáveis em um `.env` protegido. Aplique as migrações durante a instalação e ao atualizar o serviço.
 
 ```bash
 cd rag
@@ -86,7 +86,7 @@ A rota `/health/live` confirma que o processo está ativo. Nesta etapa, `/health
 
 #### Teste de upload pelo terminal
 
-No próprio servidor, use um arquivo aprovado de teste. O `POST` responde HTTP 202 e inclui `Location` com a rota de consulta. Cada envio aceito gera um novo documento. O `GET` passa para `status: processando` quando o trabalhador reserva o trabalho e inclui `processingStage: aguardando_indexacao` após gravar os trechos e os vetores. O índice FAISS é a etapa que permitirá marcar o trabalho como `pronto`.
+No próprio servidor, use um arquivo aprovado de teste. O `POST` responde HTTP 202 e inclui `Location` com a rota de consulta. Cada envio aceito gera um novo documento. O `GET` passa para `status: processando` quando o trabalhador reserva o trabalho e inclui `processingStage: aguardando_indexacao` após gravar os trechos e os vetores. Com a busca habilitada, o indexador marca o trabalho como `pronto` após publicar a geração no FAISS.
 
 ```bash
 ragUrl=http://127.0.0.1:8000/api/v1/admin/documentos
@@ -114,10 +114,9 @@ uv sync --locked --no-dev
 sudo install -m 0644 deploy/systemd/lions-rag.service /etc/systemd/system/lions-rag.service
 sudo systemd-analyze verify /etc/systemd/system/lions-rag.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now lions-rag
 ```
 
-Antes de iniciar a versão com ingestão, aplique a revisão `0002` com `alembic upgrade head`. A migração também é necessária para consultar o estado dos trabalhos pela API. A ingestão é desativada por padrão. Para habilitá-la no serviço, prepare o E5 no cache do usuário `lions-rag`, a partir de `/opt/lions/rag`.
+Antes de iniciar o serviço com `sudo systemctl enable --now lions-rag`, aplique `alembic upgrade head` com o arquivo de ambiente da instalação. No piloto, execute `uv run --locked --no-dev --env-file .env alembic upgrade head` no checkout do RAG. A revisão `0002` adiciona os trechos e o estado da ingestão. A revisão `0003` adiciona as versões ativas e o estado do índice. A ingestão é desativada por padrão. Para habilitá-la no serviço do exemplo, prepare o E5 no cache do usuário `lions-rag`, a partir de `/opt/lions/rag`.
 
 ```bash
 sudo install -d -m 0700 -o lions-rag -g lions-rag /var/cache/lions-rag/e5
@@ -125,18 +124,41 @@ sudo -u lions-rag env RAG_EMBEDDING_CACHE_DIR=/var/cache/lions-rag/e5 \
   /opt/lions/rag/.venv/bin/python -m ragservice.infrastructure.embedding.prepareModel
 ```
 
-Use a mesma configuração de modelo e revisão no preparo e no serviço. Acrescente ao arquivo `rag.env` da unidade:
+Use a mesma configuração de modelo e revisão no preparo e no serviço. Acrescente ao arquivo de ambiente da unidade.
 
 ```dotenv
 RAG_INGESTION_ENABLED=true
 RAG_EMBEDDING_CACHE_DIR=/var/cache/lions-rag/e5
 ```
 
-Execute `sudo systemctl restart lions-rag` e envie um documento de teste. Consulte o ID até o campo `processingStage` indicar `aguardando_indexacao`. Uma interrupção abrupta durante a ingestão permite nova reserva em até 60 segundos após a última renovação, mais o intervalo de consulta à fila. Para diagnosticar falhas, use `sudo journalctl -u lions-rag -n 50 --no-pager`.
+Execute `sudo systemctl restart lions-rag` e envie um documento de teste. O campo `processingStage` indica `aguardando_indexacao` quando os trechos estão preparados. O estado muda para `pronto` após a publicação do índice. Uma interrupção abrupta durante a ingestão permite nova reserva em até 60 segundos após a última renovação, mais o intervalo de consulta à fila. Para diagnosticar falhas, use `sudo journalctl -u lions-rag -n 50 --no-pager`.
+
+#### Busca de trechos
+
+A busca é desativada por padrão. Após atualizar as dependências com `uv sync --locked --no-dev` e aplicar a revisão `0003`, configure o serviço com `RAG_SEARCH_ENABLED=true`, `RAG_FAISS_INDEX_DIR` como um caminho absoluto gravável pelo usuário do serviço e `RAG_QUERY_TOKEN` com um token exclusivo para consultas. O token administrativo continua dedicado ao envio e à consulta de status. O PostgreSQL guarda os vetores e permite reconstruir o índice se o arquivo local sumir ou estiver corrompido. Execute o serviço com um processo Uvicorn.
+
+No piloto, o serviço usa o usuário `lions`, o checkout `/home/lions/Lions/rag`, o `.env` desse checkout e a porta `8001`. Preserve o arquivo de sobrescrita da unidade. Como `lions`, crie o diretório do índice com `install -d -m 0700 "$HOME/.local/share/lions-rag/faiss"` e configure `RAG_FAISS_INDEX_DIR=/home/lions/.local/share/lions-rag/faiss`. Depois de configurar as variáveis e reiniciar a unidade, consulte o ID já enviado até aparecer `pronto`. As versões preparadas nas revisões anteriores entram no índice automaticamente.
+
+Com o [guia fictício da Unidade Horizonte](rag/tests/fixtures/unidade-horizonte.txt) pronto no piloto, teste a busca pelo terminal do servidor.
+
+```bash
+read -rsp 'Token de busca do RAG: ' ragQueryToken
+printf '\n'
+printf 'Authorization: Bearer %s\n' "$ragQueryToken" |
+  curl --fail-with-body --silent --show-error --header @- \
+    --json '{"question":"Qual é o prazo inicial e quando começa a contagem?","topK":1}' \
+    http://127.0.0.1:8001/api/v1/busca
+printf '\n'
+unset ragQueryToken
+```
+
+O primeiro resultado deve conter `17 dias corridos` e `dia seguinte à retirada`. Cada item de `matches` traz o texto, o `score` de similaridade e `source` com `documentId`, `versionId`, `title`, `pageNumber` e `chunkIndex`. `pageNumber` é `null` para TXT. `topK` é opcional, com padrão 5 e faixa de 1 a 20. A pergunta deve ter conteúdo, até 4096 caracteres e caber no limite de 512 tokens do E5.
+
+Um índice vazio retorna `200` com `{"matches":[]}`. A busca lista os melhores candidatos disponíveis mesmo para perguntas fora do conteúdo. Confira se o texto contém a informação pedida e use o `score` para interpretar a ordem dos resultados. A rota pode retornar `503` enquanto o índice é carregado ou reconstruído. O sucesso da busca é verificado pelo próprio `POST /api/v1/busca`.
 
 #### Testes automatizados
 
-Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Habilite também `RAG_RUN_MODEL_TESTS=1` com o E5 previamente armazenado em cache para incluir a ingestão com o modelo real.
+Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Habilite também `RAG_RUN_MODEL_TESTS=1` com o E5 previamente armazenado em cache para incluir a ingestão e a busca com o modelo real. O gabarito do guia está em [testSearchDocuments.py](rag/tests/testSearchDocuments.py).
 
 ### frontend
 Projeto frontend

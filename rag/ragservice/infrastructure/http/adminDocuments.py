@@ -1,5 +1,4 @@
 from collections.abc import AsyncIterator
-from hmac import compare_digest
 import logging
 from typing import Annotated
 
@@ -8,7 +7,6 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
 from python_multipart.multipart import parse_options_header
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -26,13 +24,8 @@ from ragservice.infrastructure.extraction.documentFormat import (
 )
 
 
-class ErrorDetail(BaseModel):
-    code: str
-    message: str
-
-
-class ErrorResponse(BaseModel):
-    detail: ErrorDetail
+from ragservice.infrastructure.http.apiErrors import ErrorResponse, apiError
+from ragservice.infrastructure.http.serviceAuthentication import requireServiceToken
 
 
 logger = logging.getLogger(__name__)
@@ -49,10 +42,6 @@ router = APIRouter(
 )
 
 
-def apiError(statusCode: int, code: str, message: str, headers: dict[str, str] | None = None) -> HTTPException:
-    return HTTPException(status_code=statusCode, detail={"code": code, "message": message}, headers=headers)
-
-
 def adminUnavailable() -> HTTPException:
     return apiError(503, "admin_unavailable", "A administração de documentos está indisponível.")
 
@@ -62,19 +51,10 @@ def requireAdminRepository(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(adminBearer)],
 ) -> DocumentRepositoryPort:
     settings: RagSettings = request.app.state.ragSettings
-    adminToken = settings.adminToken.get_secret_value().encode() if settings.adminToken is not None else b""
-    queryToken = settings.queryToken.get_secret_value().encode() if settings.queryToken is not None else b""
-    if not adminToken.strip() or compare_digest(adminToken, queryToken):
-        raise adminUnavailable()
-
-    if credentials is None or len(request.headers.getlist("authorization")) != 1:
-        raise apiError(401, "unauthorized", "Informe um token Bearer válido.", {"WWW-Authenticate": "Bearer"})
-
-    suppliedToken = credentials.credentials.encode()
-    if not compare_digest(suppliedToken, adminToken):
-        if queryToken.strip() and compare_digest(suppliedToken, queryToken):
-            raise apiError(403, "forbidden", "A credencial não tem permissão administrativa.")
-        raise apiError(401, "unauthorized", "Informe um token Bearer válido.", {"WWW-Authenticate": "Bearer"})
+    requireServiceToken(
+        request, credentials, settings.adminToken, settings.queryToken, adminUnavailable(),
+        "A credencial não tem permissão administrativa.",
+    )
 
     repository: DocumentRepositoryPort | None = request.app.state.documentRepository
     if repository is None:
