@@ -1,0 +1,19 @@
+[Unit]
+Description=Lions RAG
+After=network.target
+
+[Service]
+Type=simple
+User=lions-rag
+Group=lions-rag
+WorkingDirectory=/opt/lions/rag
+EnvironmentFile=/etc/lions-rag/rag.env
+ExecStart=/opt/lions/rag/.venv/bin/uvicorn ragservice.main:app --host 127.0.0.1 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -69,21 +69,59 @@ A aplicação segue os princípios de separação de responsabilidades do DDD co
 
 ### rag
 
-Serviço de respostas em Python 3.13. Para instalar as dependências, iniciar o serviço e executar os testes, com o `uv` instalado:
+Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. O processamento dos trabalhos será disponibilizado em outra etapa.
+
+Na pasta `rag`, configure `RAG_DATABASE_URL` com a URL do PostgreSQL do RAG e `RAG_ADMIN_TOKEN` com um token dedicado à administração. `RAG_QUERY_TOKEN` é opcional e, quando configurado, deve ter um valor diferente. Para o uso local, guarde essas variáveis em um `.env` protegido. Aplique a migração uma vez durante a instalação e inicie o serviço com o `uv`.
 
 ```bash
 cd rag
 uv sync --locked
-uv run --locked uvicorn ragservice.main:app
+uv run --locked --env-file .env alembic upgrade head
+uv run --locked --env-file .env uvicorn ragservice.main:app
 ```
 
-Em outro terminal, na pasta `rag`, execute `uv run --locked pytest`. O serviço expõe `/health/live` e `/health/ready`; nesta etapa, a prontidão retorna HTTP 503 porque o processamento de consultas ainda não foi implementado.
+Para conferir a revisão de um banco já provisionado, execute `uv run --locked --env-file .env alembic current --check-heads`. Para revisar o SQL sem conexão, use `uv run --locked alembic upgrade head --sql`.
 
-O módulo de extração oferece funções internas para TXT/Markdown em UTF-8 e PDF com texto extraível, com limite de 5 MiB por arquivo. A extração de PDF preserva a ordem das páginas e não realiza OCR. Essas funções ainda não estão disponíveis por upload na API.
+A rota `/health/live` confirma que o processo está ativo. Nesta etapa, `/health/ready` retorna HTTP 503 enquanto as consultas fundamentadas estão em desenvolvimento. A documentação interativa está em `/docs` e a especificação OpenAPI em `/openapi.json`.
 
-O cadastro interno de documentos usa um banco PostgreSQL 16 próprio do RAG. Quando o banco estiver disponível, configure `RAG_DATABASE_URL` com a URL desse banco e execute `uv run --locked alembic upgrade head` na pasta `rag`. Para revisar o SQL sem conexão, use `uv run --locked alembic upgrade head --sql`.
+#### Teste de upload pelo terminal
 
-Para rodar os testes de persistência, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Execute `uv run --locked pytest tests/testPostgresDocumentRepository.py`. Os testes criam e removem um esquema isolado. A suíte padrão pula esses testes quando a variável está ausente.
+No próprio servidor, use um arquivo aprovado de teste. O `POST` responde HTTP 202 e inclui `Location` com a rota de consulta. Cada envio aceito gera um novo documento.
+
+```bash
+ragUrl=http://127.0.0.1:8000/api/v1/admin/documentos
+read -rsp 'Token administrativo do RAG: ' ragAdminToken
+printf '\n'
+
+printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
+  curl --fail-with-body --silent --show-error --include --header @- \
+    --form-string 'title=Orientações de teste' --form 'file=@orientacoes.txt' "$ragUrl"
+
+# Substitua pelo documentId retornado.
+ragDocumentId=1
+printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
+  curl --fail-with-body --silent --show-error --header @- "$ragUrl/$ragDocumentId"
+unset ragAdminToken
+```
+
+#### Execução com systemd
+
+O exemplo usa `/opt/lions/rag`, um usuário e grupo dedicados `lions-rag` e um processo Uvicorn em `127.0.0.1:8000`. Prepare o checkout e o ambiente Python de modo que o usuário do serviço consiga lê-los e executá-los. Guarde as variáveis em `/etc/lions-rag/rag.env` com propriedade `root:root` e modo `0600`. Ajuste os caminhos da unidade se o checkout estiver em outro local.
+
+```bash
+cd /opt/lions/rag
+uv sync --locked --no-dev
+sudo install -m 0644 deploy/systemd/lions-rag.service /etc/systemd/system/lions-rag.service
+sudo systemd-analyze verify /etc/systemd/system/lions-rag.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now lions-rag
+```
+
+Depois do envio, execute `sudo systemctl restart lions-rag` e consulte o mesmo ID para confirmar que o documento continua em `pendente`. Use `sudo journalctl -u lions-rag -n 50 --no-pager` para verificar a inicialização.
+
+#### Testes automatizados
+
+Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes de persistência e de upload com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Também é possível rodar apenas esses casos com `uv run --locked pytest tests/testPostgresDocumentRepository.py`.
 
 ### frontend
 Projeto frontend
