@@ -114,7 +114,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # 11. Conecta na VM via SSH e atualiza o serviço 'frontend' se ele já existir no Compose
+      # 11. Conecta na VM via SSH e executa o atualizar.sh com a tag gerada
       - name: Deploy to VM via SSH
         if: env.HAS_PACKAGE_JSON == 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: appleboy/ssh-action@v1.2.0
@@ -124,15 +124,21 @@ jobs:
           port: ${{ vars.SSH_PORT || '22' }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            set -e
-            SERVICE_NAME="frontend"
+            set -euo pipefail
 
-            cd "${{ vars.DEPLOY_PATH }}"
+            DEPLOY_DIR="${{ vars.DEPLOY_PATH || '/docker/composes/aplicacao' }}"
+            IMAGE_TAG="${{ steps.docker-meta.outputs.version }}"
 
-            if [[ -f docker-compose.yml || -f compose.yaml ]] && docker compose config --services | grep -qx "$SERVICE_NAME"; then
-              docker compose pull "$SERVICE_NAME"
-              docker compose up -d --no-deps "$SERVICE_NAME"
-              docker image prune -f
+            if [[ -z "$IMAGE_TAG" ]]; then
+              IMAGE_TAG="sha-${{ github.sha }}"
+            fi
+
+            cd "$DEPLOY_DIR"
+
+            if [[ -x "./atualizar.sh" || -f "./atualizar.sh" ]]; then
+              chmod +x "./atualizar.sh"
+              ./atualizar.sh frontend "$IMAGE_TAG"
             else
-              echo "Compose ou serviço '$SERVICE_NAME' ainda não está pronto em ${{ vars.DEPLOY_PATH }}. Pulando deploy do container por enquanto."
+              echo "::error::Script atualizar.sh não encontrado em $DEPLOY_DIR"
+              exit 1
             fi
