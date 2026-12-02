@@ -20,7 +20,7 @@ class PostgresDocumentRepository(DocumentRepositoryPort):
                 row = connection.execute(
                     text(
                         "SELECT d.id AS document_id, d.title, v.id AS version_id, v.version_number, "
-                        "v.file_name, j.id AS job_id, j.status "
+                        "v.file_name, j.id AS job_id, j.status, j.prepared_at "
                         "FROM documents AS d "
                         "JOIN document_versions AS v ON v.document_id = d.id "
                         "JOIN ingestion_jobs AS j ON j.version_id = v.id "
@@ -42,6 +42,7 @@ class PostgresDocumentRepository(DocumentRepositoryPort):
             fileName=row.file_name,
             jobId=row.job_id,
             status=row.status,
+            processingStage="aguardando_indexacao" if row.status == "processando" and row.prepared_at is not None else None,
         )
 
     def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:

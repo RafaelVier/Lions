@@ -183,7 +183,9 @@ async def postDocument(request: Request, response: Response, repository: AdminRe
     return registration
 
 
-@router.get("/{id}", response_model=DocumentStatus, responses={404: {"model": ErrorResponse}})
+@router.get(
+    "/{id}", response_model=DocumentStatus, response_model_exclude_none=True, responses={404: {"model": ErrorResponse}},
+)
 def getDocument(id: Annotated[int, Path(gt=0, le=2**63 - 1)], repository: AdminRepository) -> DocumentStatus:
     document = repository.findDocumentStatus(id)
     if document is None:

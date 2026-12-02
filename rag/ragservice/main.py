@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -26,11 +27,25 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         engine = None
 
     application.state.documentRepository = PostgresDocumentRepository(engine) if engine is not None else None
+    worker = None
+    workerTask = None
     try:
+        if settings.ingestionEnabled:
+            if engine is None:
+                raise RuntimeError("Configure RAG_DATABASE_URL para habilitar a ingestão.")
+            from ragservice.infrastructure.config.ingestionRuntime import createIngestionWorker
+
+            worker = await asyncio.to_thread(createIngestionWorker, settings, engine)
+            workerTask = asyncio.create_task(worker.run())
         yield
     finally:
-        if engine is not None:
-            engine.dispose()
+        try:
+            if worker is not None and workerTask is not None:
+                worker.stop()
+                await workerTask
+        finally:
+            if engine is not None:
+                engine.dispose()
 
 
 app = FastAPI(title="Lions RAG", lifespan=lifespan)

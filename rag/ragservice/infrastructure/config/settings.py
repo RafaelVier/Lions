@@ -25,6 +25,7 @@ class RagSettings(BaseSettings):
     databaseUrl: SecretStr | None = Field(default=None, alias="RAG_DATABASE_URL")
     adminToken: SecretStr | None = Field(default=None, alias="RAG_ADMIN_TOKEN")
     queryToken: SecretStr | None = Field(default=None, alias="RAG_QUERY_TOKEN")
+    ingestionEnabled: bool = Field(default=False, alias="RAG_INGESTION_ENABLED")
 
     @model_validator(mode="after")
     def validateChunking(self) -> "RagSettings":

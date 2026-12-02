@@ -33,6 +33,13 @@ class PostgresIngestionRepository(IngestionRepositoryPort):
         except SQLAlchemyError:
             raise DocumentPersistenceError("Não foi possível acessar a fila de ingestão do RAG.") from None
 
+    def checkSchema(self) -> None:
+        with self.transaction() as connection:
+            connection.execute(text(
+                "SELECT jobs.prepared_at, chunks.embedding FROM ingestion_jobs AS jobs "
+                "CROSS JOIN document_chunks AS chunks LIMIT 0"
+            ))
+
     def claimJob(self) -> ClaimedIngestionJob | None:
         with self.transaction() as connection:
             connection.execute(text(

@@ -69,7 +69,7 @@ A aplicação segue os princípios de separação de responsabilidades do DDD co
 
 ### rag
 
-Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. O processamento dos trabalhos será disponibilizado em outra etapa.
+Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. Quando a ingestão está habilitada, o trabalhador prepara os trechos e grava os vetores do E5 no PostgreSQL.
 
 Na pasta `rag`, configure `RAG_DATABASE_URL` com a URL do PostgreSQL do RAG e `RAG_ADMIN_TOKEN` com um token dedicado à administração. `RAG_QUERY_TOKEN` é opcional e, quando configurado, deve ter um valor diferente. Para o uso local, guarde essas variáveis em um `.env` protegido. Aplique a migração uma vez durante a instalação e inicie o serviço com o `uv`.
 
@@ -86,7 +86,7 @@ A rota `/health/live` confirma que o processo está ativo. Nesta etapa, `/health
 
 #### Teste de upload pelo terminal
 
-No próprio servidor, use um arquivo aprovado de teste. O `POST` responde HTTP 202 e inclui `Location` com a rota de consulta. Cada envio aceito gera um novo documento.
+No próprio servidor, use um arquivo aprovado de teste. O `POST` responde HTTP 202 e inclui `Location` com a rota de consulta. Cada envio aceito gera um novo documento. O `GET` passa para `status: processando` quando o trabalhador reserva o trabalho e inclui `processingStage: aguardando_indexacao` após gravar os trechos e os vetores. O índice FAISS é a etapa que permitirá marcar o trabalho como `pronto`.
 
 ```bash
 ragUrl=http://127.0.0.1:8000/api/v1/admin/documentos
@@ -117,11 +117,26 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now lions-rag
 ```
 
-Depois do envio, execute `sudo systemctl restart lions-rag` e consulte o mesmo ID para confirmar que o documento continua em `pendente`. Use `sudo journalctl -u lions-rag -n 50 --no-pager` para verificar a inicialização.
+Antes de iniciar a versão com ingestão, aplique a revisão `0002` com `alembic upgrade head`. A migração também é necessária para consultar o estado dos trabalhos pela API. A ingestão é desativada por padrão. Para habilitá-la no serviço, prepare o E5 no cache do usuário `lions-rag`, a partir de `/opt/lions/rag`.
+
+```bash
+sudo install -d -m 0700 -o lions-rag -g lions-rag /var/cache/lions-rag/e5
+sudo -u lions-rag env RAG_EMBEDDING_CACHE_DIR=/var/cache/lions-rag/e5 \
+  /opt/lions/rag/.venv/bin/python -m ragservice.infrastructure.embedding.prepareModel
+```
+
+Use a mesma configuração de modelo e revisão no preparo e no serviço. Acrescente ao arquivo `rag.env` da unidade:
+
+```dotenv
+RAG_INGESTION_ENABLED=true
+RAG_EMBEDDING_CACHE_DIR=/var/cache/lions-rag/e5
+```
+
+Execute `sudo systemctl restart lions-rag` e envie um documento de teste. Consulte o ID até o campo `processingStage` indicar `aguardando_indexacao`. Uma interrupção abrupta durante a ingestão permite nova reserva em até 60 segundos após a última renovação, mais o intervalo de consulta à fila. Para diagnosticar falhas, use `sudo journalctl -u lions-rag -n 50 --no-pager`.
 
 #### Testes automatizados
 
-Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes de persistência e de upload com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Também é possível rodar apenas esses casos com `uv run --locked pytest tests/testPostgresDocumentRepository.py`.
+Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Habilite também `RAG_RUN_MODEL_TESTS=1` com o E5 previamente armazenado em cache para incluir a ingestão com o modelo real.
 
 ### frontend
 Projeto frontend

@@ -16,6 +16,7 @@ def clearRagEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
         "RAG_CHUNK_MAX_TOKENS",
         "RAG_CHUNK_OVERLAP_TOKENS",
         "RAG_DATABASE_URL",
+        "RAG_INGESTION_ENABLED",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -30,6 +31,12 @@ def testUsesDefaultValues() -> None:
     assert settings.chunkMaxTokens == 350
     assert settings.chunkOverlapTokens == 60
     assert settings.databaseUrl is None
+    assert settings.ingestionEnabled is False
+
+
+def testEnablesIngestionFromEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_INGESTION_ENABLED", "true")
+    assert RagSettings().ingestionEnabled is True
 
 
 def testReadsEnvironmentVariables(monkeypatch: pytest.MonkeyPatch) -> None:
