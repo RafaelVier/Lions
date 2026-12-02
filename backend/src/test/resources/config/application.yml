@@ -1,22 +1,24 @@
 # Configuração de testes: sobrescreve src/main/resources/application.yml (config/ tem precedência no classpath)
+#
+# Os testes rodam em PostgreSQL 17 (porta padrão 5432), num banco próprio de testes. Cada contexto Spring limpa o
+# schema e reaplica as migrations do Flyway (TestDatabaseResetConfig), isolando cada execução.
+# Local: `docker compose -f compose.dev.yaml up -d` já cria o banco "lionstest".
 spring:
   profiles:
     active: test
   datasource:
-    url: jdbc:h2:mem:lionstest;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
+    url: ${LIONS_TEST_DATASOURCE_URL:jdbc:postgresql://localhost:5432/lionstest}
+    username: ${LIONS_TEST_DATASOURCE_USERNAME:lions}
+    password: ${LIONS_TEST_DATASOURCE_PASSWORD:lions}
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      ddl-auto: validate
     show-sql: false
     open-in-view: false
   flyway:
-    enabled: false
-  h2:
-    console:
-      enabled: false
+    enabled: true
+    # Necessário para o reset do banco de testes; o reset recusa bancos cujo nome não termina em "test".
+    clean-disabled: false
 
 lions:
   scheduling:

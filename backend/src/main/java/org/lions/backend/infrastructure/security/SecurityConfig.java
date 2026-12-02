@@ -60,12 +60,12 @@ public class SecurityConfig {
                         .requestMatchers(antMatcher(HttpMethod.OPTIONS, "/**")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.POST, API + "/auth/login")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.POST, API + "/pedidos")).permitAll()
+                        .requestMatchers(antMatcher(HttpMethod.POST, API + "/emprestimos/renovacao-publica")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.GET, API + "/cep/**")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.GET, API + "/ajuda/publico")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.GET, API + "/assistente/perguntas")).permitAll()
                         .requestMatchers(antMatcher("/swagger-ui/**"), antMatcher("/swagger-ui.html"),
                                 antMatcher("/v3/api-docs/**"), antMatcher("/v3/api-docs")).permitAll()
-                        .requestMatchers(antMatcher("/h2-console/**")).permitAll()
                         .requestMatchers(antMatcher(HttpMethod.GET, "/actuator/health"),
                                 antMatcher(HttpMethod.GET, "/actuator/health/**")).permitAll()
                         .requestMatchers(antMatcher("/actuator/**")).hasRole("ADMIN")
