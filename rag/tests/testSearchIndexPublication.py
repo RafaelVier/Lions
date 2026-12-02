@@ -11,7 +11,9 @@ from ragservice.application.service.indexPublisher import IndexPublisher
 from ragservice.domain.entity.documentChunk import DocumentChunk
 from ragservice.domain.entity.documentRegistration import DocumentRegistration
 from ragservice.domain.entity.ingestion import PreparedDocument, PreparationSpec
-from ragservice.domain.entity.search import IndexedVector, IndexGeneration, ScoredChunk, SearchVersion
+from ragservice.domain.entity.search import (
+    IndexedVector, IndexGeneration, ScoredChunk, SearchExcerpt, SearchSource, SearchVersion,
+)
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.domain.port.searchIndexPort import SearchIndexError
 from ragservice.infrastructure.index.faissIndexStorage import FaissIndexStorage
@@ -183,3 +185,25 @@ def testRejectsActivationFromStaleGeneration(postgresEngine: Engine, indexDirect
     assert repository.activate(stale, [], None) is False
     assert repository.readCatalog().activeVersions == versions
     assert repository.readCatalog().generation == generation
+
+
+def testReadsExcerptsOnlyFromActiveReadyVersions(postgresEngine: Engine, indexDirectory: Path) -> None:
+    active = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA).refresh()
+    pending = prepareDocument(postgresEngine, "Guia em preparação")
+    activeId = repository.readChunkIds([active.versionId])[0]
+    pendingId = repository.readChunkIds([pending.versionId])[0]
+    generation = repository.readCatalog().generation
+    assert generation is not None
+
+    generationId = generation.generationId
+    assert repository.findExcerpts(generationId, [pendingId, activeId, 999]) == {
+        activeId: SearchExcerpt("texto", SearchSource(active.documentId, active.versionId, "Guia", None, 0)),
+    }
+    assert repository.findExcerpts(generationId, []) == {}
+    assert repository.findExcerpts(uuid4(), [activeId]) is None
+
+    with postgresEngine.begin() as connection:
+        connection.execute(text("UPDATE documents SET active_version_id = NULL"))
+    assert repository.findExcerpts(generationId, [activeId]) == {}

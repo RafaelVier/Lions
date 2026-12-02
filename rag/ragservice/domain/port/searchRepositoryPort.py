@@ -1,7 +1,7 @@
 from typing import Protocol
 from uuid import UUID
 
-from ragservice.domain.entity.search import IndexedVector, IndexGeneration, SearchCatalog, SearchVersion
+from ragservice.domain.entity.search import IndexedVector, IndexGeneration, SearchCatalog, SearchExcerpt, SearchVersion
 
 
 class SearchRepositoryPort(Protocol):
@@ -12,6 +12,9 @@ class SearchRepositoryPort(Protocol):
         ...
 
     def readVectors(self, versionIds: list[int]) -> list[IndexedVector]:
+        ...
+
+    def findExcerpts(self, generationId: UUID, chunkIds: list[int]) -> dict[int, SearchExcerpt] | None:
         ...
 
     def activate(

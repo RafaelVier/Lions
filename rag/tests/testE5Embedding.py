@@ -3,7 +3,7 @@ import pytest
 
 from ragservice.application.service.chunkingService import ChunkingService
 from ragservice.application.service.documentSections import sectionsFromText
-from ragservice.domain.port.embeddingPort import EmbeddingError
+from ragservice.domain.port.embeddingPort import EmbeddingError, QueryTokenLimitError
 from ragservice.infrastructure.embedding.e5EmbeddingAdapter import (
     PASSAGE_PREFIX,
     QUERY_PREFIX,
@@ -14,9 +14,10 @@ from ragservice.infrastructure.embedding.e5TokenCounter import E5TokenCounter
 
 class FakeTokenizer:
 
-    def __call__(self, texts: list[str], add_special_tokens: bool) -> dict:
-        assert add_special_tokens is False
-        return {"input_ids": [list(range(len(text.split()))) for text in texts]}
+    def __call__(self, texts: list[str], add_special_tokens: bool, truncation: bool = False) -> dict:
+        assert not truncation
+        specialTokens = 2 if add_special_tokens else 0
+        return {"input_ids": [list(range(len(text.split()) + specialTokens)) for text in texts]}
 
 
 class FakeModel:
@@ -55,6 +56,15 @@ def testAppliesQueryPrefix() -> None:
 
     assert embedding.shape == (4,)
     assert model.calls[0]["prompt"] == QUERY_PREFIX
+
+
+def testQueryLimitIncludesPrefixAndSpecialTokens() -> None:
+    model = FakeModel()
+    adapter = E5EmbeddingAdapter(model, batchSize=8)
+    assert adapter.embedQuery("a " * 509).shape == (4,)
+    with pytest.raises(QueryTokenLimitError):
+        adapter.embedQuery("a " * 510)
+    assert len(model.calls) == 1
 
 
 @pytest.mark.parametrize("texts", [[], ["texto", "  "], [""]])

@@ -7,6 +7,10 @@ class EmbeddingError(ValueError):
     pass
 
 
+class QueryTokenLimitError(EmbeddingError):
+    pass
+
+
 class EmbeddingPort(ABC):
 
     @property

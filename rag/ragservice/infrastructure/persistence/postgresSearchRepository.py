@@ -5,7 +5,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from ragservice.domain.entity.search import IndexedVector, IndexGeneration, SearchCatalog, SearchVersion
+from ragservice.domain.entity.search import (
+    IndexedVector, IndexGeneration, SearchCatalog, SearchExcerpt, SearchSource, SearchVersion,
+)
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 
 
@@ -62,6 +64,34 @@ class PostgresSearchRepository:
                 ), {"versionIds": versionIds})]
         except SQLAlchemyError:
             raise DocumentPersistenceError(DATABASE_ERROR) from None
+
+    def findExcerpts(self, generationId: UUID, chunkIds: list[int]) -> dict[int, SearchExcerpt] | None:
+        try:
+            with self.engine.connect() as connection:
+                rows = connection.execute(text("""
+                    SELECT excerpt.*
+                    FROM search_index_state AS state
+                    LEFT JOIN (
+                        SELECT c.id AS chunk_id, c.text, d.id AS document_id, c.version_id,
+                               d.title, c.page_number, c.chunk_index
+                        FROM document_chunks AS c
+                        JOIN document_versions AS v ON v.id = c.version_id
+                        JOIN documents AS d ON d.id = v.document_id AND d.active_version_id = v.id
+                        JOIN ingestion_jobs AS j ON j.version_id = v.id AND j.status = 'pronto'
+                        WHERE c.id = ANY(CAST(:chunkIds AS bigint[]))
+                    ) AS excerpt ON TRUE
+                    WHERE state.slot = 1 AND state.generation_id = :generationId
+                """), {"generationId": generationId, "chunkIds": chunkIds}).all()
+        except SQLAlchemyError:
+            raise DocumentPersistenceError(DATABASE_ERROR) from None
+        if not rows:
+            return None
+        return {
+            row.chunk_id: SearchExcerpt(
+                row.text, SearchSource(row.document_id, row.version_id, row.title, row.page_number, row.chunk_index),
+            )
+            for row in rows if row.chunk_id is not None
+        }
 
     def activate(
         self, generation: IndexGeneration, versions: list[SearchVersion], expectedGenerationId: UUID | None,
