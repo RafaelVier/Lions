@@ -1,8 +1,13 @@
 from collections.abc import Iterator
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 
+from ragservice.domain.documentLimits import MAX_DOCUMENT_SIZE_BYTES
+from ragservice.domain.entity.documentRegistration import DocumentRegistration
 from ragservice.domain.entity.documentStatus import DocumentStatus
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.main import app
@@ -13,12 +18,19 @@ ADMIN_HEADERS = {"Authorization": "Bearer admin-test"}
 
 
 class DocumentRepositoryStub:
+    def __init__(self) -> None:
+        self.documents: list[tuple[str, str, bytes]] = []
+
     def findDocumentStatus(self, documentId: int) -> DocumentStatus | None:
         if documentId == 2:
             raise DocumentPersistenceError("diagnóstico interno do banco")
         if documentId == 1:
             return DocumentStatus(1, "Orientações", 2, 1, "orientacoes.txt", 3, "pendente")
         return None
+
+    def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:
+        self.documents.append((title, fileName, content))
+        return DocumentRegistration(1, 2, 3, "pendente")
 
 
 @pytest.fixture
@@ -95,3 +107,138 @@ def testDocumentsAdminBearerInOpenApi(client: TestClient) -> None:
 
     assert schema["components"]["securitySchemes"]["AdminBearer"] == {"type": "http", "scheme": "bearer"}
     assert schema["paths"][f"{DOCUMENTS_URL}/{{id}}"]["get"]["security"] == [{"AdminBearer": []}]
+    post = schema["paths"][DOCUMENTS_URL]["post"]
+    assert post["security"] == [{"AdminBearer": []}]
+    assert post["requestBody"]["content"]["multipart/form-data"]["schema"]["required"] == ["title", "file"]
+    assert "Location" in post["responses"]["202"]["headers"]
+
+
+def testAcceptsUploadAndReturnsStatusLocation(client: TestClient) -> None:
+    content = "Informações sobre empréstimos".encode()
+    response = client.post(
+        DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": "Orientações"}, files={"file": ("base.md", content)},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"documentId": 1, "versionId": 2, "jobId": 3, "status": "pendente"}
+    assert response.headers["location"] == f"{DOCUMENTS_URL}/1"
+    assert app.state.documentRepository.documents == [("Orientações", "base.md", content)]
+
+
+def testAuthorizesBeforeReadingMultipartBody(client: TestClient) -> None:
+    def body() -> Iterator[bytes]:
+        pytest.fail("O upload foi lido antes da autenticação.")
+        yield b""
+
+    response = client.post(
+        DOCUMENTS_URL, headers={"Content-Type": "multipart/form-data; boundary=rag"}, content=body(),
+    )
+
+    assert response.status_code == 401
+
+
+def testAcceptsSupportedPdfAndDocxContainers(client: TestClient) -> None:
+    docx = Document()
+    docx.add_paragraph("Orientações")
+    buffer = BytesIO()
+    docx.save(buffer)
+
+    for fileName, content in [("base.PDF", b"%PDF-1.7\n"), ("base.docx", buffer.getvalue())]:
+        response = client.post(
+            DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": "Base"}, files={"file": (fileName, content)},
+        )
+        assert response.status_code == 202, response.json()
+
+
+@pytest.mark.parametrize(("title", "fileName", "content", "statusCode"), [
+    (" ", "base.txt", b"texto", 422),
+    ("t\x00", "base.txt", b"texto", 422),
+    ("Base", "base.txt", b"", 422),
+    ("Base", "base.txt", b"\xff", 422),
+    ("Base", "base.pdf", b"texto", 422),
+    ("Base", "base.docx", b"texto", 422),
+    ("Base", "base.exe", b"texto", 415),
+])
+def testRejectsInvalidUploadBeforePersistence(
+    client: TestClient, title: str, fileName: str, content: bytes, statusCode: int,
+) -> None:
+    response = client.post(
+        DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": title}, files={"file": (fileName, content)},
+    )
+    assert response.status_code == statusCode
+    assert app.state.documentRepository.documents == []
+
+
+def testRejectsZipWithoutWordDocumentAndOversizedUncompressedDocx(client: TestClient) -> None:
+    invalidArchive = BytesIO()
+    with ZipFile(invalidArchive, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("_rels/.rels", "<Relationships/>")
+
+    oversizedArchive = BytesIO()
+    with ZipFile(oversizedArchive, "w", ZIP_DEFLATED) as archive:
+        with archive.open("word/document.xml", "w") as entry:
+            chunk = b"a" * (1024 * 1024)
+            for _ in range(50):
+                entry.write(chunk)
+            entry.write(b"a")
+
+    for content in (invalidArchive.getvalue(), oversizedArchive.getvalue()):
+        response = client.post(
+            DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": "Base"}, files={"file": ("base.docx", content)},
+        )
+        assert response.status_code == 422
+    assert app.state.documentRepository.documents == []
+
+
+@pytest.mark.parametrize(("size", "statusCode"), [
+    (MAX_DOCUMENT_SIZE_BYTES, 202),
+    (MAX_DOCUMENT_SIZE_BYTES + 1, 413),
+])
+def testAppliesExactFileSizeLimit(client: TestClient, size: int, statusCode: int) -> None:
+    response = client.post(
+        DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": "Base"}, files={"file": ("base.txt", b"a" * size)},
+    )
+
+    assert response.status_code == statusCode
+
+
+def testRejectsOversizedStreamWithoutContentLength(client: TestClient) -> None:
+    def body() -> Iterator[bytes]:
+        yield b'--rag\r\nContent-Disposition: form-data; name="title"\r\n\r\nBase\r\n'
+        yield b'--rag\r\nContent-Disposition: form-data; name="file"; filename="base.txt"\r\n\r\n'
+        for _ in range(6):
+            yield b"a" * (1024 * 1024)
+        yield b"\r\n--rag--\r\n"
+
+    response = client.post(
+        DOCUMENTS_URL, headers={**ADMIN_HEADERS, "Content-Type": "multipart/form-data; boundary=rag"}, content=body(),
+    )
+
+    assert "content-length" not in response.request.headers
+    assert response.status_code == 413
+    assert app.state.documentRepository.documents == []
+
+
+def testRejectsMultipartOverheadAboveLimitEvenWhenFileFits(client: TestClient) -> None:
+    response = client.post(
+        DOCUMENTS_URL, headers=ADMIN_HEADERS, data={"title": "a" * (64 * 1024)},
+        files={"file": ("base.txt", b"texto")},
+    )
+
+    assert response.status_code == 413
+    assert app.state.documentRepository.documents == []
+
+
+@pytest.mark.parametrize(("contentType", "body", "statusCode"), [
+    ("application/json", b"{}", 415),
+    ("multipart/form-data", b"", 400),
+    ("multipart/form-data; boundary=rag", b'--rag\r\nContent-Disposition: form-data; name="title"\r\n\r\nBase', 400),
+])
+def testRejectsUnsupportedMediaTypeAndMalformedMultipart(
+    client: TestClient, contentType: str, body: bytes, statusCode: int,
+) -> None:
+    response = client.post(DOCUMENTS_URL, headers={**ADMIN_HEADERS, "Content-Type": contentType}, content=body)
+
+    assert response.status_code == statusCode
+    assert app.state.documentRepository.documents == []

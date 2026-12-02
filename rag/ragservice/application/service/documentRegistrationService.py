@@ -16,6 +16,8 @@ class DocumentRegistrationService:
             raise DocumentRegistrationError("Informe o título do documento.")
         if not fileName.strip():
             raise DocumentRegistrationError("Informe o nome do arquivo.")
+        if "\x00" in title or "\x00" in fileName:
+            raise DocumentRegistrationError("O título e o nome do arquivo devem estar livres de caracteres nulos.")
         if not content:
             raise DocumentRegistrationError("O arquivo não pode estar vazio.")
         if len(content) > MAX_DOCUMENT_SIZE_BYTES:

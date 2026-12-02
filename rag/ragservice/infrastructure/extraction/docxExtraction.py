@@ -29,7 +29,8 @@ def extractDocxText(content: bytes) -> str:
         raise DocxExtractionError("O arquivo DOCX é inválido.")
 
     try:
-        validateUncompressedSize(content)
+        with ZipFile(BytesIO(content)) as archive:
+            validateUncompressedSize(archive)
         document = Document(BytesIO(content))
         paragraphTexts = [
             Paragraph(paragraph, document).text
@@ -48,9 +49,8 @@ def extractDocxText(content: bytes) -> str:
     return text
 
 
-def validateUncompressedSize(content: bytes) -> None:
-    with ZipFile(BytesIO(content)) as archive:
-        uncompressedSize = sum(entry.file_size for entry in archive.infolist())
+def validateUncompressedSize(archive: ZipFile) -> None:
+    uncompressedSize = sum(entry.file_size for entry in archive.infolist())
 
     if uncompressedSize > MAX_UNCOMPRESSED_DOCUMENT_SIZE_BYTES:
         raise DocxExtractionError("O conteúdo descompactado do arquivo DOCX excede o limite.")

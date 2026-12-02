@@ -6,6 +6,9 @@ from pypdf.errors import DependencyError, PyPdfError
 from ragservice.infrastructure.extraction.documentLimits import MAX_DOCUMENT_SIZE_BYTES
 
 
+PDF_SIGNATURE = b"%PDF-"
+
+
 class PdfExtractionError(ValueError):
     pass
 
@@ -13,7 +16,7 @@ class PdfExtractionError(ValueError):
 def extractPdfPages(content: bytes) -> list[str]:
     if len(content) > MAX_DOCUMENT_SIZE_BYTES:
         raise PdfExtractionError("O arquivo excede o limite de 5 MiB.")
-    if not content.startswith(b"%PDF-"):
+    if not content.startswith(PDF_SIGNATURE):
         raise PdfExtractionError("O arquivo PDF é inválido.")
 
     try:

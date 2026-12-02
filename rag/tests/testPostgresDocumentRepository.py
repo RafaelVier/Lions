@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -17,6 +18,7 @@ from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceErr
 from ragservice.infrastructure.config.settings import RagSettings
 from ragservice.infrastructure.persistence.database import createDatabaseEngine
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
+from ragservice.main import app
 
 
 def dropTestSchema(engine: Engine, schemaName: str) -> None:
@@ -123,3 +125,33 @@ def testFindsLatestDocumentVersionAndJob(postgresEngine: Engine) -> None:
         status="pronto",
     )
     assert repository.findDocumentStatus(registration.documentId + 1) is None
+
+
+def testUploadsAndGetsDocumentAfterApplicationRestart(
+    postgresEngine: Engine, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("RAG_ADMIN_TOKEN", "admin-test")
+    monkeypatch.delenv("RAG_QUERY_TOKEN", raising=False)
+    headers = {"Authorization": "Bearer admin-test"}
+    content = "Informações sobre empréstimos".encode()
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v1/admin/documentos", headers=headers, data={"title": "Orientações"},
+            files={"file": ("base.txt", content)},
+        )
+    assert uploaded.status_code == 202
+    registration = uploaded.json()
+
+    with TestClient(app) as client:
+        response = client.get(uploaded.headers["location"], headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        **registration, "title": "Orientações", "versionNumber": 1, "fileName": "base.txt",
+    }
+
+    with postgresEngine.connect() as connection:
+        original = connection.execute(
+            text("SELECT content FROM document_versions WHERE id = :versionId"),
+            {"versionId": registration["versionId"]},
+        ).scalar_one()
+    assert original == content
