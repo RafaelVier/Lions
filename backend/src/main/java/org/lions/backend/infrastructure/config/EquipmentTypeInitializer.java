@@ -8,8 +8,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
- * Garante uma linha em {@code tb_equipment_types} para cada tipo do enum (a migration V1 já insere; em dev/teste o
- * schema é gerado pelo Hibernate e a tabela começa vazia). Roda antes do seed de dados de desenvolvimento.
+ * Garante uma linha em {@code tb_equipment_types} para cada tipo do enum (a migration V1 já insere; isto cobre tipos
+ * novos do enum ainda sem migration). Roda antes do seed de dados de desenvolvimento.
  */
 @Component
 @Order(-10)

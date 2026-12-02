@@ -25,6 +25,8 @@ repositories {
 }
 
 extra["springCloudVersion"] = "2023.0.3"
+// Flyway com suporte oficial ao PostgreSQL 17 (o gerenciado pelo Spring Boot 3.3 vai até o 16)
+extra["flyway.version"] = "10.22.0"
 
 val springdocVersion = "2.6.0"
 val jjwtVersion = "0.12.6"
@@ -78,8 +80,7 @@ dependencies {
     // Actuator (Health, Metrics)
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
-    // Databases: H2 (Dev/Test) & PostgreSQL (Prod)
-    runtimeOnly("com.h2database:h2")
+    // Banco de dados: PostgreSQL 17 em todos os perfis (dev, teste e prod)
     runtimeOnly("org.postgresql:postgresql")
 
     // Lombok

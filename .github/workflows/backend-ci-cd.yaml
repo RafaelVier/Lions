@@ -27,6 +27,21 @@ jobs:
     timeout-minutes: 20
     outputs:
       version: ${{ steps.version.outputs.version }}
+    services:
+      # Banco descartável dos testes (o backend usa PostgreSQL 17 em todos os perfis)
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: lions
+          POSTGRES_PASSWORD: lions
+          POSTGRES_DB: lionstest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U lions -d lionstest"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
     defaults:
       run:
         working-directory: backend

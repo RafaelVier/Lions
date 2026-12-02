@@ -1,11 +1,12 @@
 # PostgreSQL na mesma VM do backend
 
 O workflow manual **Database CI/CD** testa a configuração e as migrations e depois
-sobe o serviço `postgres` por SSH. Usa a imagem oficial `postgres:16`; não é
-necessário publicar uma imagem própria do banco no Docker Hub.
+sobe o serviço `postgres` por SSH. Usa a imagem oficial `postgres:17`, em um
+contêiner separado do backend na mesma VM; não é necessário publicar uma imagem
+própria do banco no Docker Hub.
 
 O PostgreSQL usa o volume externo `lions-postgres-data` e a rede interna
-`lions-internal`. A porta `5432` não é publicada na VM. O backend entra nessa rede
+`lions-internal`. A porta padrão `5432` não é publicada na VM. O backend entra nessa rede
 e usa `jdbc:postgresql://postgres:5432/lionsdb`.
 
 ## Preparar a VM
@@ -84,7 +85,7 @@ publicada somente no runner pelo arquivo `compose.ci.yaml`, que não é enviado 
 
 Os deploys de backend e banco compartilham um grupo de concorrência para evitar
 atualizações simultâneas. Ao executar novamente o workflow do banco, ele baixa a
-imagem PostgreSQL 16 e faz backup de um contêiner existente antes de atualizá-lo.
+imagem PostgreSQL 17 e faz backup de um contêiner existente antes de atualizá-lo.
 Também há backup antes de cada deploy do backend, antes de iniciar o Flyway.
 Se o backup falhar, o deploy é interrompido.
 
@@ -106,7 +107,7 @@ rotações devem ser feitas explicitamente no PostgreSQL e no ambiente da aplica
 Não apague o volume para corrigir falhas de inicialização. Se a inicialização
 ficar incompleta, inspecione os logs e corrija as roles/banco com acesso
 administrativo. O deploy não executa `down` em produção nem apaga dados.
-Atualizações de versão principal (por exemplo, 16 para 17) exigem um procedimento
+Atualizações de versão principal (por exemplo, 17 para 18) exigem um procedimento
 de migração próprio e não fazem parte desse workflow.
 
 ## Acompanhar no servidor

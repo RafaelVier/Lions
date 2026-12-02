@@ -12,7 +12,7 @@ API REST e regras de negócio desenvolvidas para a solução **OrtoEmpresta** (B
 - **Framework:** Spring Boot 3.3.4
 - **Segurança:** Spring Security 6, JWT stateless (JJWT 0.12.6, sessão de 30 min) e perfis `ROLE_ADMIN`, `ROLE_OPERATOR` e `ROLE_VIEWER`
 - **Persistência:** Spring Data JPA / Hibernate
-- **Bancos de dados:** H2 (desenvolvimento e testes) e PostgreSQL 16 (produção)
+- **Banco de dados:** PostgreSQL 17 em todos os perfis (desenvolvimento, testes e produção), porta padrão `5432`
 - **Migrations:** Flyway (`V1__init_schema.sql`, `V2__frente_g_sessoes_sincronizacao.sql`)
 - **Integrações:** ViaCEP (OpenFeign), e-mail (SMTP) e SMS/WhatsApp (Twilio), opcionais por configuração
 - **Documentação de API:** Swagger / OpenAPI 3 (`springdoc-openapi-starter-webmvc-ui:2.6.0`)
@@ -33,12 +33,13 @@ Descrição completa (perfis, regras, variáveis de ambiente, rotinas e rotas):
 
 #### ⚙️ Como executar o backend localmente
 
-1. **Pré-requisitos:** Java 21 (ex.: [SDKMAN](https://sdkman.io/) `sdk install java 21.0.11-tem`). Não é preciso
-   instalar o Gradle: o projeto usa o wrapper (`gradlew`).
+1. **Pré-requisitos:** Java 21 (ex.: [SDKMAN](https://sdkman.io/) `sdk install java 21.0.11-tem`) e Docker com
+   Docker Compose v2. Não é preciso instalar o Gradle: o projeto usa o wrapper (`gradlew`).
 
-2. **Desenvolvimento (perfil `dev`, H2 em memória):**
+2. **Desenvolvimento (perfil `dev`, PostgreSQL 17 em contêiner):**
    ```bash
    cd backend
+   docker compose -f compose.dev.yaml up -d   # PostgreSQL 17 em 127.0.0.1:5432 (bancos lionsdb e lionstest)
    ./gradlew bootRun
    ```
    No Windows: `gradlew.bat bootRun`. Outros comandos: `./gradlew test` (testes) e `./gradlew build`.
@@ -46,10 +47,12 @@ Descrição completa (perfis, regras, variáveis de ambiente, rotinas e rotas):
 3. **Acessos:**
    - **Swagger UI:** [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
    - **OpenAPI JSON:** [http://localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs)
-   - **Console H2 (dev):** [http://localhost:8080/h2-console](http://localhost:8080/h2-console) (JDBC URL: `jdbc:h2:mem:lionsdb`, usuário `sa`, senha em branco)
+   - **Banco (dev):** `jdbc:postgresql://localhost:5432/lionsdb`, usuário `lions`, senha `lions`
    - **Administrador inicial:** `marcio` / `Lions@123` (configurável por `LIONS_ADMIN_USERNAME` e `LIONS_ADMIN_PASSWORD`)
 
-4. **Produção (PostgreSQL + Flyway):** perfil `prod` (`SPRING_PROFILES_ACTIVE=prod`) com `SPRING_DATASOURCE_URL`,
+4. **Produção (PostgreSQL 17 + Flyway):** o banco roda em outro contêiner na mesma VM
+   ([`infra/database`](infra/database/README.md)) e o backend usa `jdbc:postgresql://postgres:5432/lionsdb`.
+   Perfil `prod` (`SPRING_PROFILES_ACTIVE=prod`) com `SPRING_DATASOURCE_URL`,
    `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `LIONS_JWT_SECRET` e `TZ=America/Sao_Paulo`.
    Detalhes em [`backend/README.md`](backend/README.md).
 

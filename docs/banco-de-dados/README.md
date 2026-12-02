@@ -12,10 +12,12 @@ O diagrama abaixo é gerado a partir do `MER.json`. O original continua no Lucid
 
 ## Como criar o banco
 
-O perfil `prod` aplica a migration ao subir e o Hibernate só **valida** o mapeamento (`ddl-auto: validate`):
+Todos os perfis aplicam as migrations ao subir e o Hibernate só **valida** o mapeamento (`ddl-auto: validate`).
+Em desenvolvimento, `docker compose -f backend/compose.dev.yaml up -d` sobe o PostgreSQL 17 já com os bancos
+`lionsdb` e `lionstest`. Em outro servidor PostgreSQL 17:
 
 ```bash
-createdb lionsdb   # PostgreSQL 14+
+createdb lionsdb   # PostgreSQL 17
 SPRING_PROFILES_ACTIVE=prod \
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/lionsdb \
 SPRING_DATASOURCE_USERNAME=postgres SPRING_DATASOURCE_PASSWORD=postgres \
@@ -27,9 +29,8 @@ Também dá para rodar o script direto (`psql -d lionsdb -f V1__init_schema.sql`
 `SPRING_FLYWAY_ENABLED=false` ou faça `flyway baseline`. Alterações futuras entram como `V2__...sql`, `V3__...sql`
 — **nunca** edite a V1 depois de aplicada em produção.
 
-O perfil `dev` (padrão) e os testes continuam em H2 com o schema gerado pelo Hibernate. A suíte de testes também passa
-contra PostgreSQL com a V1 (`SPRING_DATASOURCE_URL=... SPRING_FLYWAY_ENABLED=true SPRING_JPA_HIBERNATE_DDL_AUTO=validate
-./gradlew test --no-daemon`).
+O perfil `dev` (padrão) e os testes também usam PostgreSQL 17 com o schema do Flyway; os testes limpam e recriam o
+banco `lionstest` (veja [`backend/README.md`](../../backend/README.md)).
 
 ## MER lógico → tabelas físicas
 
