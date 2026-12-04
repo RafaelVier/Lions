@@ -1,17 +1,9 @@
+# Produção: PostgreSQL 17 em outro contêiner na mesma VM, na porta padrão 5432.
+# Conexão por SPRING_DATASOURCE_URL (jdbc:postgresql://postgres:5432/lionsdb), SPRING_DATASOURCE_USERNAME e
+# SPRING_DATASOURCE_PASSWORD; o Flyway aplica db/migration e o Hibernate só valida o schema (application.yml).
 spring:
-  datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/lionsdb}
-    username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:postgres}
-    driver-class-name: org.postgresql.Driver
   jpa:
-    database-platform: org.hibernate.dialect.PostgreSQLDialect
-    hibernate:
-      # Sem migrations até o MER final: default "update" (sobrescreva com SPRING_JPA_HIBERNATE_DDL_AUTO)
-      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:update}
     show-sql: false
-  flyway:
-    enabled: ${SPRING_FLYWAY_ENABLED:false}
 
 logging:
   level:
