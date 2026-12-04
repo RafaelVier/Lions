@@ -17,6 +17,14 @@ def clearRagEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
         "RAG_CHUNK_OVERLAP_TOKENS",
         "RAG_DATABASE_URL",
         "RAG_INGESTION_ENABLED",
+        "RAG_GENERATION_ENABLED",
+        "RAG_OPENROUTER_API_KEY",
+        "RAG_GENERATION_MODEL",
+        "RAG_GENERATION_TIMEOUT_SECONDS",
+        "RAG_GENERATION_MAX_OUTPUT_TOKENS",
+        "RAG_GENERATION_TEMPERATURE",
+        "RAG_GENERATION_STRUCTURED_OUTPUT",
+        "RAG_GENERATION_DATA_COLLECTION",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -80,8 +88,43 @@ def testAcceptsFieldNames() -> None:
         {"chunkOverlapTokens": -1},
         {"chunkMaxTokens": 50, "chunkOverlapTokens": 50},
         {"embeddingModelName": ""},
+        {"generationTimeoutSeconds": 0},
+        {"generationMaxOutputTokens": 0},
+        {"generationTemperature": 2.5},
+        {"generationDataCollection": "talvez"},
     ],
 )
 def testRejectsInvalidValues(values: dict) -> None:
     with pytest.raises(ValidationError):
         RagSettings(**values)
+
+
+def testUsesConservativeGenerationDefaults() -> None:
+    settings = RagSettings()
+
+    assert settings.generationEnabled is False
+    assert settings.openRouterApiKey is None
+    assert settings.generationModel is None
+    assert settings.generationTimeoutSeconds == 30
+    assert settings.generationMaxOutputTokens == 1024
+    assert settings.generationTemperature == 0.2
+    assert settings.generationStructuredOutput is True
+    assert settings.generationDataCollection == "deny"
+
+
+def testReadsGenerationFromEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RAG_GENERATION_ENABLED", "true")
+    monkeypatch.setenv("RAG_OPENROUTER_API_KEY", "chave-ficticia")
+    monkeypatch.setenv("RAG_GENERATION_MODEL", "vendor/modelo:free")
+    monkeypatch.setenv("RAG_GENERATION_STRUCTURED_OUTPUT", "false")
+    monkeypatch.setenv("RAG_GENERATION_DATA_COLLECTION", "allow")
+
+    settings = RagSettings()
+
+    assert settings.generationEnabled is True
+    assert settings.openRouterApiKey is not None
+    assert settings.openRouterApiKey.get_secret_value() == "chave-ficticia"
+    assert "chave-ficticia" not in repr(settings)
+    assert settings.generationModel == "vendor/modelo:free"
+    assert settings.generationStructuredOutput is False
+    assert settings.generationDataCollection == "allow"

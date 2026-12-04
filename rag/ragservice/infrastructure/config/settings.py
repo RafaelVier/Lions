@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,14 @@ class RagSettings(BaseSettings):
     ingestionEnabled: bool = Field(default=False, alias="RAG_INGESTION_ENABLED")
     searchEnabled: bool = Field(default=False, alias="RAG_SEARCH_ENABLED")
     faissIndexDir: Path | None = Field(default=None, alias="RAG_FAISS_INDEX_DIR")
+    generationEnabled: bool = Field(default=False, alias="RAG_GENERATION_ENABLED")
+    openRouterApiKey: SecretStr | None = Field(default=None, alias="RAG_OPENROUTER_API_KEY")
+    generationModel: str | None = Field(default=None, alias="RAG_GENERATION_MODEL")
+    generationTimeoutSeconds: float = Field(default=30.0, gt=0, le=300, alias="RAG_GENERATION_TIMEOUT_SECONDS")
+    generationMaxOutputTokens: int = Field(default=1024, gt=0, alias="RAG_GENERATION_MAX_OUTPUT_TOKENS")
+    generationTemperature: float = Field(default=0.2, ge=0, le=2, alias="RAG_GENERATION_TEMPERATURE")
+    generationStructuredOutput: bool = Field(default=True, alias="RAG_GENERATION_STRUCTURED_OUTPUT")
+    generationDataCollection: Literal["allow", "deny"] = Field(default="deny", alias="RAG_GENERATION_DATA_COLLECTION")
 
     @model_validator(mode="after")
     def validateChunking(self) -> "RagSettings":
