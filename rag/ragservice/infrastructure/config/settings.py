@@ -37,6 +37,8 @@ class RagSettings(BaseSettings):
     generationTemperature: float = Field(default=0.2, ge=0, le=2, alias="RAG_GENERATION_TEMPERATURE")
     generationStructuredOutput: bool = Field(default=True, alias="RAG_GENERATION_STRUCTURED_OUTPUT")
     generationDataCollection: Literal["allow", "deny"] = Field(default="deny", alias="RAG_GENERATION_DATA_COLLECTION")
+    answerContextChunks: int = Field(default=5, ge=1, le=20, alias="RAG_ANSWER_CONTEXT_CHUNKS")
+    answerMinScore: float = Field(default=0.0, ge=-1, le=1, alias="RAG_ANSWER_MIN_SCORE")
 
     @model_validator(mode="after")
     def validateChunking(self) -> "RagSettings":

@@ -59,7 +59,7 @@ Descrição completa (perfis, regras, variáveis de ambiente, rotinas e rotas):
 
 ### rag
 
-Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. Quando a ingestão está habilitada, o trabalhador prepara os trechos e grava os vetores do E5 no PostgreSQL. Com a busca habilitada, o FAISS indexa as versões preparadas e a API devolve os trechos originais com suas fontes, sem usar uma LLM.
+Serviço de respostas em Python 3.13. A API administrativa recebe documentos aprovados sem dados pessoais em TXT ou Markdown UTF-8, PDF e DOCX. Aceita um arquivo de até 5 MiB por envio, grava o original no PostgreSQL e retorna o estado `pendente`. Quando a ingestão está habilitada, o trabalhador prepara os trechos e grava os vetores do E5 no PostgreSQL. Com a busca habilitada, o FAISS indexa as versões preparadas e a API devolve os trechos originais com suas fontes, sem usar uma LLM. Com a geração habilitada, um modelo do OpenRouter responde em português usando somente esses trechos e indica as fontes.
 
 Na pasta `rag`, configure `RAG_DATABASE_URL` com a URL do PostgreSQL do RAG e `RAG_ADMIN_TOKEN` com um token dedicado à administração. Para o uso local, guarde essas variáveis em um `.env` protegido. Aplique as migrações durante a instalação e ao atualizar o serviço.
 
@@ -72,7 +72,7 @@ uv run --locked --env-file .env uvicorn ragservice.main:app
 
 Para conferir a revisão de um banco já provisionado, execute `uv run --locked --env-file .env alembic current --check-heads`. Para revisar o SQL sem conexão, use `uv run --locked alembic upgrade head --sql`.
 
-A rota `/health/live` confirma que o processo está ativo. Nesta etapa, `/health/ready` retorna HTTP 503 enquanto as consultas fundamentadas estão em desenvolvimento. A documentação interativa está em `/docs` e a especificação OpenAPI em `/openapi.json`.
+A rota `/health/live` confirma que o processo está ativo. `/health/ready` retorna HTTP 200 quando a geração está configurada e o índice da busca está carregado, e HTTP 503 nos demais casos. Ele não consulta o OpenRouter. A documentação interativa está em `/docs` e a especificação OpenAPI em `/openapi.json`.
 
 #### Teste de upload pelo terminal
 
@@ -145,6 +145,35 @@ unset ragQueryToken
 O primeiro resultado deve conter `17 dias corridos` e `dia seguinte à retirada`. Cada item de `matches` traz o texto, o `score` de similaridade e `source` com `documentId`, `versionId`, `title`, `pageNumber` e `chunkIndex`. `pageNumber` é `null` para TXT. `topK` é opcional, com padrão 5 e faixa de 1 a 20. A pergunta deve ter conteúdo, até 4096 caracteres e caber no limite de 512 tokens do E5.
 
 Um índice vazio retorna `200` com `{"matches":[]}`. A busca lista os melhores candidatos disponíveis mesmo para perguntas fora do conteúdo. Confira se o texto contém a informação pedida e use o `score` para interpretar a ordem dos resultados. A rota pode retornar `503` enquanto o índice é carregado ou reconstruído. O sucesso da busca é verificado pelo próprio `POST /api/v1/busca`.
+
+#### Respostas fundamentadas
+
+A geração é desativada por padrão e depende da busca. Configure `RAG_GENERATION_ENABLED=true`, `RAG_OPENROUTER_API_KEY` com a chave do OpenRouter e `RAG_GENERATION_MODEL` com o identificador de um modelo listado em [openrouter.ai/models](https://openrouter.ai/models), como os terminados em `:free`. Para trocar de modelo, altere `RAG_GENERATION_MODEL` e reinicie o serviço.
+
+| Variável | Padrão | Uso |
+| --- | --- | --- |
+| `RAG_GENERATION_STRUCTURED_OUTPUT` | `true` | Exige do OpenRouter um provedor com saída JSON estruturada. Use `false` para modelos sem esse recurso; o serviço continua pedindo e validando o JSON pelas instruções. |
+| `RAG_GENERATION_DATA_COLLECTION` | `deny` | Evita provedores que guardam ou usam as requisições. Alguns modelos gratuitos só ficam disponíveis com `allow`; as perguntas dos usuários também são enviadas ao provedor. |
+| `RAG_GENERATION_TIMEOUT_SECONDS` | `30` | Tempo máximo de espera pelo provedor, até 300 segundos. |
+| `RAG_GENERATION_MAX_OUTPUT_TOKENS` | `1024` | Limite de tokens da resposta. Modelos com raciocínio podem precisar de um valor maior. |
+| `RAG_GENERATION_TEMPERATURE` | `0.2` | Variação do texto gerado, de 0 a 2. |
+| `RAG_ANSWER_CONTEXT_CHUNKS` | `5` | Quantidade de trechos recuperados e enviados ao modelo, de 1 a 20. |
+| `RAG_ANSWER_MIN_SCORE` | `0` | Similaridade mínima de um trecho para ir ao modelo. Sem trechos acima do valor, a resposta é de evidência insuficiente sem chamar o modelo. Calibre com perguntas reais antes de aumentar. |
+
+```bash
+read -rsp 'Token de busca do RAG: ' ragQueryToken
+printf '\n'
+printf 'Authorization: Bearer %s\n' "$ragQueryToken" |
+  curl --fail-with-body --silent --show-error --header @- \
+    --json '{"question":"Qual é o prazo inicial e quando começa a contagem?"}' \
+    http://127.0.0.1:8001/api/v1/respostas
+printf '\n'
+unset ragQueryToken
+```
+
+`POST /api/v1/respostas` usa o mesmo `RAG_QUERY_TOKEN` da busca e recebe somente `question`. A resposta traz `status`, `answer` e `sources`. Com `status` igual a `fundamentada`, `sources` lista as fontes citadas, no mesmo formato da busca. Com `evidencia_insuficiente`, `answer` traz uma mensagem fixa e `sources` vem vazio. Esse resultado aparece quando o modelo não encontra a informação nos trechos ou cita um trecho que não recebeu.
+
+Falhas do provedor nunca aparecem como resposta. A rota retorna `429` quando o limite de uso do OpenRouter é atingido, `504` quando o tempo se esgota e `503` quando a geração está desativada ou o provedor falha. O journal registra o código e o tipo do erro informados pelo OpenRouter, sem a pergunta, os trechos ou a chave.
 
 #### Testes automatizados
 

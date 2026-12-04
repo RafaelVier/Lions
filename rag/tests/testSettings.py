@@ -25,6 +25,8 @@ def clearRagEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
         "RAG_GENERATION_TEMPERATURE",
         "RAG_GENERATION_STRUCTURED_OUTPUT",
         "RAG_GENERATION_DATA_COLLECTION",
+        "RAG_ANSWER_CONTEXT_CHUNKS",
+        "RAG_ANSWER_MIN_SCORE",
     ]:
         monkeypatch.delenv(name, raising=False)
 
@@ -92,6 +94,9 @@ def testAcceptsFieldNames() -> None:
         {"generationMaxOutputTokens": 0},
         {"generationTemperature": 2.5},
         {"generationDataCollection": "talvez"},
+        {"answerContextChunks": 0},
+        {"answerContextChunks": 21},
+        {"answerMinScore": 1.5},
     ],
 )
 def testRejectsInvalidValues(values: dict) -> None:
@@ -110,6 +115,8 @@ def testUsesConservativeGenerationDefaults() -> None:
     assert settings.generationTemperature == 0.2
     assert settings.generationStructuredOutput is True
     assert settings.generationDataCollection == "deny"
+    assert settings.answerContextChunks == 5
+    assert settings.answerMinScore == 0.0
 
 
 def testReadsGenerationFromEnvironment(monkeypatch: pytest.MonkeyPatch) -> None:
