@@ -7,8 +7,12 @@ import jakarta.validation.Path;
 import lombok.extern.slf4j.Slf4j;
 import org.lions.backend.domain.exception.BusinessException;
 import org.lions.backend.domain.exception.ConflictException;
+import org.lions.backend.domain.exception.ExternalServiceException;
+import org.lions.backend.domain.exception.ForbiddenOperationException;
 import org.lions.backend.domain.exception.ResourceNotFoundException;
+import org.lions.backend.domain.exception.TooManyRequestsException;
 import org.lions.backend.domain.exception.UnauthorizedException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -134,6 +138,29 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.FORBIDDEN, "Acesso negado", "Seu perfil não tem permissão para esta operação.");
     }
 
+    @ExceptionHandler(ForbiddenOperationException.class)
+    public ResponseEntity<ProblemDetail> handleForbiddenOperation(ForbiddenOperationException ex) {
+        return problem(HttpStatus.FORBIDDEN, "Acesso negado", ex.getMessage());
+    }
+
+    // ---------- 413 / 503 ----------
+
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            @NonNull MaxUploadSizeExceededException ex, @NonNull HttpHeaders headers,
+            @NonNull HttpStatusCode status, @NonNull WebRequest request) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.PAYLOAD_TOO_LARGE,
+                "O arquivo enviado excede o tamanho máximo permitido.");
+        problem.setTitle("Arquivo muito grande");
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).headers(headers).body(problem);
+    }
+
+    @ExceptionHandler(ExternalServiceException.class)
+    public ResponseEntity<ProblemDetail> handleExternalService(ExternalServiceException ex) {
+        log.warn("Falha em serviço externo: {}", ex.getMessage());
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Serviço externo indisponível", ex.getMessage());
+    }
+
     // ---------- 404 ----------
 
     @ExceptionHandler(ResourceNotFoundException.class)
@@ -165,6 +192,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         log.warn("Violação de integridade: {}", ex.getMostSpecificCause().getMessage());
         return problem(HttpStatus.CONFLICT, "Conflito",
                 "A operação viola uma restrição de integridade (registro duplicado ou referenciado).");
+    }
+
+    // ---------- 429 ----------
+
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ProblemDetail> handleTooManyRequests(TooManyRequestsException ex) {
+        return problem(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas", ex.getMessage());
     }
 
     // ---------- 422 ----------
