@@ -42,7 +42,7 @@ def testSendsConfiguredModelAndStructuredOutput() -> None:
     assert json.loads(request.content) == {
         "model": "vendor/modelo:free",
         "messages": [{"role": "system", "content": "Regras"}, {"role": "user", "content": "Pergunta: Quando?"}],
-        "max_completion_tokens": 700,
+        "max_tokens": 700,
         "temperature": 0.2,
         "provider": {"data_collection": "deny", "require_parameters": True},
         "response_format": {"type": "json_schema", "json_schema": {

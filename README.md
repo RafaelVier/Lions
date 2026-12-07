@@ -152,7 +152,7 @@ A geração é desativada por padrão e depende da busca. Configure `RAG_GENERAT
 
 | Variável | Padrão | Uso |
 | --- | --- | --- |
-| `RAG_GENERATION_STRUCTURED_OUTPUT` | `true` | Exige do OpenRouter um provedor com saída JSON estruturada. Use `false` para modelos sem esse recurso; o serviço continua pedindo e validando o JSON pelas instruções. |
+| `RAG_GENERATION_STRUCTURED_OUTPUT` | `true` | Exige do OpenRouter um provedor que aceite todos os parâmetros enviados: `structured_outputs`, `max_tokens` e `temperature`, conforme `supported_parameters` na lista de modelos. Use `false` para modelos sem algum desses recursos; o serviço continua pedindo e validando o JSON pelas instruções. |
 | `RAG_GENERATION_DATA_COLLECTION` | `deny` | Evita provedores que guardam ou usam as requisições. Alguns modelos gratuitos só ficam disponíveis com `allow`; as perguntas dos usuários também são enviadas ao provedor. |
 | `RAG_GENERATION_TIMEOUT_SECONDS` | `30` | Tempo máximo de espera pelo provedor, até 300 segundos. |
 | `RAG_GENERATION_MAX_OUTPUT_TOKENS` | `1024` | Limite de tokens da resposta. Modelos com raciocínio podem precisar de um valor maior. |

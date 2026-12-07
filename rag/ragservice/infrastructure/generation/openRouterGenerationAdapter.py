@@ -47,7 +47,8 @@ class OpenRouterGenerationAdapter(GenerationPort):
                 {"role": "system", "content": request.instructions},
                 {"role": "user", "content": request.content},
             ],
-            "max_completion_tokens": self.maxOutputTokens,
+            # Com require_parameters, o provedor precisa declarar cada parâmetro; quase todos declaram max_tokens.
+            "max_tokens": self.maxOutputTokens,
             "temperature": self.temperature,
             "provider": {"data_collection": self.dataCollection, "require_parameters": self.structuredOutput},
         }
