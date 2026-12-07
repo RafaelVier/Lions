@@ -15,6 +15,7 @@ from ragservice.infrastructure.config.settings import RagSettings
 from ragservice.infrastructure.persistence.database import createDatabaseEngine
 
 RUN_MODEL_TESTS_VARIABLE = "RAG_RUN_MODEL_TESTS"
+RUN_GENERATION_TESTS_VARIABLE = "RAG_RUN_GENERATION_TESTS"
 
 
 @pytest.fixture
@@ -61,13 +62,18 @@ def postgresEngine(
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "model: testes que carregam o modelo real de embeddings")
+    config.addinivalue_line("markers", "generation: testes que chamam o provedor real de geração e podem gerar custo")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if os.environ.get(RUN_MODEL_TESTS_VARIABLE) == "1":
-        return
-
-    skipModel = pytest.mark.skip(reason=f"Defina {RUN_MODEL_TESTS_VARIABLE}=1 para usar o modelo real.")
-    for item in items:
-        if "model" in item.keywords:
-            item.add_marker(skipModel)
+    optionalTests = {
+        "model": (RUN_MODEL_TESTS_VARIABLE, "usar o modelo real"),
+        "generation": (RUN_GENERATION_TESTS_VARIABLE, "chamar o provedor real de geração"),
+    }
+    for marker, (variable, purpose) in optionalTests.items():
+        if os.environ.get(variable) == "1":
+            continue
+        skip = pytest.mark.skip(reason=f"Defina {variable}=1 para {purpose}.")
+        for item in items:
+            if marker in item.keywords:
+                item.add_marker(skip)

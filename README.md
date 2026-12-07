@@ -177,7 +177,7 @@ Falhas do provedor nunca aparecem como resposta. A rota retorna `429` quando o l
 
 #### Testes automatizados
 
-Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Habilite também `RAG_RUN_MODEL_TESTS=1` com o E5 previamente armazenado em cache para incluir a ingestão e a busca com o modelo real. O gabarito do guia está em [testSearchDocuments.py](rag/tests/testSearchDocuments.py).
+Execute `uv run --locked pytest` na pasta `rag`. Para incluir os testes com PostgreSQL, configure `RAG_TEST_DATABASE_URL` com um banco de teste separado e uma conta com permissão de criar esquemas. Os testes criam e removem um esquema isolado. Habilite também `RAG_RUN_MODEL_TESTS=1` com o E5 previamente armazenado em cache para incluir a ingestão e a busca com o modelo real. O gabarito do guia está em [testSearchDocuments.py](rag/tests/testSearchDocuments.py). A avaliação da geração em [testAnswerEvaluation.py](rag/tests/testAnswerEvaluation.py) usa o E5 e o modelo configurado no OpenRouter, sem PostgreSQL. Ela roda com `RAG_RUN_MODEL_TESTS=1`, `RAG_RUN_GENERATION_TESTS=1`, `RAG_OPENROUTER_API_KEY` e `RAG_GENERATION_MODEL`, faz dez chamadas cobradas e confere as respostas do guia, as perguntas sem resposta e uma instrução maliciosa dentro de um trecho.
 
 ### frontend
 Interface web do **OrtoEmpresta** (Banco Ortopédico do Lions Clube de Medianeira), baseada no protótipo do Figma.
