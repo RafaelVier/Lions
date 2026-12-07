@@ -1,15 +1,18 @@
 from collections.abc import Iterator
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
+from ragservice.application.service.answerService import AnswerService
 from ragservice.application.service.searchService import InvalidSearchQuery
 from ragservice.domain.entity.answer import Answer
 from ragservice.domain.entity.search import SearchSource
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.domain.port.generationPort import GenerationError, GenerationRateLimitError, GenerationTimeoutError
 from ragservice.domain.port.searchIndexPort import SearchIndexError
+from ragservice.infrastructure.config import embeddingRuntime, searchRuntime
 from ragservice.main import app
 
 
@@ -116,3 +119,30 @@ def testChecksGenerationConfigurationBeforeLoadingModel(
     with pytest.raises(RuntimeError, match=variable):
         with TestClient(app):
             pass
+
+
+def testComposesAnswerServiceWhenGenerationIsEnabled(monkeypatch: pytest.MonkeyPatch, indexDirectory: Path) -> None:
+    monkeypatch.setenv("RAG_DATABASE_URL", "postgresql://localhost/rag")
+    monkeypatch.setenv("RAG_ADMIN_TOKEN", "admin-test")
+    monkeypatch.setenv("RAG_QUERY_TOKEN", "query-test")
+    monkeypatch.setenv("RAG_INGESTION_ENABLED", "false")
+    monkeypatch.setenv("RAG_SEARCH_ENABLED", "true")
+    monkeypatch.setenv("RAG_FAISS_INDEX_DIR", str(indexDirectory))
+    monkeypatch.setenv("RAG_GENERATION_ENABLED", "true")
+    monkeypatch.setenv("RAG_OPENROUTER_API_KEY", "chave-teste")
+    monkeypatch.setenv("RAG_GENERATION_MODEL", "vendor/modelo:free")
+    monkeypatch.setenv("RAG_ANSWER_CONTEXT_CHUNKS", "3")
+    publisher = Mock(run=AsyncMock())
+    search = Mock()
+    search.snapshot.return_value = object()
+    monkeypatch.setattr(embeddingRuntime, "createEmbeddingRuntime", Mock())
+    monkeypatch.setattr(searchRuntime, "createSearchRuntime", Mock(return_value=(publisher, search)))
+
+    with TestClient(app) as client:
+        service = app.state.answerService
+        assert isinstance(service, AnswerService)
+        assert service.searchService is search and service.contextSize == 3
+        assert service.generation.model == "vendor/modelo:free"
+        assert client.get("/health/ready").status_code == 200
+    assert service.generation.client.is_closed
+    publisher.stop.assert_called_once()
