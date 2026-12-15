@@ -20,6 +20,7 @@ class IndexPublisher:
         self.storage = storage
         self.specification = specification
         self.current: SearchSnapshot | None = None
+        self.ignoredCount = 0
         self.stopRequested = asyncio.Event()
 
     def snapshot(self) -> SearchSnapshot | None:
@@ -58,8 +59,16 @@ class IndexPublisher:
                 self.publish(catalog.activeVersions, generation)
                 return
 
-        if self.current is None or catalog.preparedVersions != catalog.activeVersions:
-            self.publish(catalog.preparedVersions, generation)
+        # Versões de outra configuração ficam fora do índice até a ingestão refazê-las.
+        compatible = [version for version in catalog.preparedVersions if version.preparationSpec == self.specification]
+        self.reportIgnored(len(catalog.preparedVersions) - len(compatible))
+        if self.current is None or compatible != catalog.activeVersions:
+            self.publish(compatible, generation)
+
+    def reportIgnored(self, count: int) -> None:
+        if count and count != self.ignoredCount:
+            logger.warning("versoes_ignoradas_no_indice quantidade=%d", count)
+        self.ignoredCount = count
 
     def publish(self, versions: list[SearchVersion], previous: IndexGeneration | None) -> None:
         if any(version.preparationSpec != self.specification for version in versions):

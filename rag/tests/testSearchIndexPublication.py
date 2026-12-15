@@ -12,10 +12,9 @@ from ragservice.domain.entity.documentChunk import DocumentChunk
 from ragservice.domain.entity.documentRegistration import DocumentRegistration
 from ragservice.domain.entity.ingestion import PreparedDocument, PreparationSpec
 from ragservice.domain.entity.search import (
-    IndexedVector, IndexGeneration, ScoredChunk, SearchExcerpt, SearchSource, SearchVersion,
+    IndexedVector, IndexGeneration, ScoredChunk, SearchCatalog, SearchExcerpt, SearchSource, SearchVersion,
 )
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
-from ragservice.domain.port.searchIndexPort import SearchIndexError
 from ragservice.infrastructure.index.faissIndexStorage import FaissIndexStorage
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
 from ragservice.infrastructure.persistence.postgresIngestionRepository import PostgresIngestionRepository
@@ -163,8 +162,8 @@ def testPreservesCompatibleGenerationWhenNewDocumentHasDifferentSpec(
     assert valid is not None
     incompatible = prepareDocument(postgresEngine, "Outro", replace(SPEC, modelRevision="outra"))
 
-    with pytest.raises(SearchIndexError, match="compatíveis"):
-        publisher.refresh()
+    publisher.refresh()
+    publisher.refresh()
 
     assert publisher.snapshot() is valid
     assert repository.readCatalog().generation == valid.generation
@@ -207,3 +206,66 @@ def testReadsExcerptsOnlyFromActiveReadyVersions(postgresEngine: Engine, indexDi
     with postgresEngine.begin() as connection:
         connection.execute(text("UPDATE documents SET active_version_id = NULL"))
     assert repository.findExcerpts(generationId, [activeId]) == {}
+
+
+class CatalogRepository:
+    def __init__(self, versions: list[SearchVersion]) -> None:
+        self.catalog = SearchCatalog(None, [], versions)
+        self.activations: list[list[SearchVersion]] = []
+
+    def readCatalog(self) -> SearchCatalog:
+        return self.catalog
+
+    def readVectors(self, versionIds: list[int]) -> list[IndexedVector]:
+        return [IndexedVector(versionId * 10, versionId, vector().astype("<f4").tobytes()) for versionId in versionIds]
+
+    def activate(self, generation: IndexGeneration, versions: list[SearchVersion], expectedGenerationId) -> bool:
+        self.activations.append(versions)
+        self.catalog = SearchCatalog(generation, versions, self.catalog.preparedVersions)
+        return True
+
+
+def testPublishesOnlyCompatibleVersionsAndIgnoresTheOthersAfterwards(indexDirectory: Path) -> None:
+    compatible = SearchVersion(2, 2, SPEC_DATA)
+    repository = CatalogRepository([SearchVersion(1, 1, asdict(replace(SPEC, chunkMaxTokens=250))), compatible])
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+
+    publisher.refresh()
+    publisher.refresh()
+
+    assert repository.activations == [[compatible]]
+    snapshot = publisher.snapshot()
+    assert snapshot is not None and snapshot.search(vector(), 5) == [ScoredChunk(20, 1.0)]
+
+
+def testReindexesDocumentAfterRestartWithNewSpecification(postgresEngine: Engine, indexDirectory: Path) -> None:
+    registration = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    storage = FaissIndexStorage(indexDirectory)
+    IndexPublisher(repository, storage, SPEC_DATA).refresh()
+
+    newSpec = replace(SPEC, chunkMaxTokens=250)
+    restarted = IndexPublisher(repository, storage, asdict(newSpec))
+    restarted.refresh()
+    empty = restarted.snapshot()
+    assert empty is not None and empty.search(vector(), 5) == []
+    assert repository.readCatalog().activeVersions == []
+
+    ingestion = PostgresIngestionRepository(postgresEngine)
+    assert ingestion.requeueOutdated(newSpec) == 1
+    documents = PostgresDocumentRepository(postgresEngine)
+    status = documents.findDocumentStatus(registration.documentId)
+    assert status is not None and status.status == "pendente"
+    job = ingestion.claimJob()
+    assert job is not None and ingestion.completePreparation(job, PreparedDocument(
+        [DocumentChunk("texto", 0, None, 0, 5, 1)], vector().reshape(1, -1), newSpec,
+    ))
+
+    restarted.refresh()
+    snapshot = restarted.snapshot()
+    assert snapshot is not None and len(snapshot.search(vector(), 5)) == 1
+    assert repository.readCatalog().activeVersions == [
+        SearchVersion(registration.documentId, registration.versionId, asdict(newSpec)),
+    ]
+    status = documents.findDocumentStatus(registration.documentId)
+    assert status is not None and status.status == "pronto"
