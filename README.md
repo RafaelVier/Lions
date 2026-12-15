@@ -94,6 +94,32 @@ printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
 unset ragAdminToken
 ```
 
+#### Atualização, exclusão e listagem de documentos
+
+O `PUT` na rota de um documento envia uma nova versão em `multipart/form-data`, com `file` e, se quiser, um novo `title`. Os limites e formatos são os mesmos do envio. A resposta é HTTP 202 com os IDs da nova versão. A versão anterior continua na busca até a nova ficar `pronto`. Nesse período, o `GET` mostra o estado da nova versão em `versionNumber` e `status`, e a versão em uso em `activeVersionNumber`. Se a nova versão falhar, a anterior continua ativa. Quando a nova entra no índice, a anterior é apagada do banco. Um novo `PUT` antes da publicação descarta a versão que ainda não entrou na busca.
+
+O `DELETE` retorna HTTP 204 e tira o documento da busca e das respostas imediatamente. Quando ele sai do índice, o original, os trechos e os vetores são apagados, e fica só um registro com o ID, o título e as datas. Depois da exclusão, o `GET` e o `PUT` retornam 404, e repetir o `DELETE` retorna 204. Com a busca desativada, o documento já não aparece, e a remoção do conteúdo publicado acontece quando ela for ativada.
+
+O `GET` em `/api/v1/admin/documentos` lista os documentos não excluídos em ordem de ID, com o mesmo resumo da consulta individual. Use `limit`, de 1 a 100 (padrão 50), e `afterId` com o `nextAfterId` da página anterior. O campo `nextAfterId` só aparece quando a página veio cheia.
+
+```bash
+ragUrl=http://127.0.0.1:8000/api/v1/admin/documentos
+ragDocumentId=1
+read -rsp 'Token administrativo do RAG: ' ragAdminToken
+printf '\n'
+
+printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
+  curl --fail-with-body --silent --show-error --include --header @- --request PUT \
+    --form 'file=@orientacoes-revisadas.txt' "$ragUrl/$ragDocumentId"
+
+printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
+  curl --fail-with-body --silent --show-error --header @- "$ragUrl?limit=20"
+
+printf 'Authorization: Bearer %s\n' "$ragAdminToken" |
+  curl --fail-with-body --silent --show-error --include --header @- --request DELETE "$ragUrl/$ragDocumentId"
+unset ragAdminToken
+```
+
 #### Execução com systemd
 
 O exemplo usa `/opt/lions/rag`, um usuário e grupo dedicados `lions-rag` e um processo Uvicorn em `127.0.0.1:8000`. Prepare o checkout e o ambiente Python de modo que o usuário do serviço consiga lê-los e executá-los. Guarde as variáveis em `/etc/lions-rag/rag.env` com propriedade `root:root` e modo `0600`. Ajuste os caminhos da unidade se o checkout estiver em outro local.
@@ -106,7 +132,7 @@ sudo systemd-analyze verify /etc/systemd/system/lions-rag.service
 sudo systemctl daemon-reload
 ```
 
-Antes de iniciar o serviço com `sudo systemctl enable --now lions-rag`, aplique `alembic upgrade head` com o arquivo de ambiente da instalação. No piloto, execute `uv run --locked --no-dev --env-file .env alembic upgrade head` no checkout do RAG. A revisão `0002` adiciona os trechos e o estado da ingestão. A revisão `0003` adiciona as versões ativas e o estado do índice. A ingestão é desativada por padrão. Para habilitá-la no serviço do exemplo, prepare o E5 no cache do usuário `lions-rag`, a partir de `/opt/lions/rag`.
+Antes de iniciar o serviço com `sudo systemctl enable --now lions-rag`, aplique `alembic upgrade head` com o arquivo de ambiente da instalação. No piloto, execute `uv run --locked --no-dev --env-file .env alembic upgrade head` no checkout do RAG. A revisão `0002` adiciona os trechos e o estado da ingestão. A revisão `0003` adiciona as versões ativas e o estado do índice. A revisão `0004` adiciona a exclusão de documentos. A ingestão é desativada por padrão. Para habilitá-la no serviço do exemplo, prepare o E5 no cache do usuário `lions-rag`, a partir de `/opt/lions/rag`.
 
 ```bash
 sudo install -d -m 0700 -o lions-rag -g lions-rag /var/cache/lions-rag/e5
