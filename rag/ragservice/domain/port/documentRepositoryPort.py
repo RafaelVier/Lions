@@ -16,3 +16,9 @@ class DocumentRepositoryPort(ABC):
     @abstractmethod
     def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:
         pass
+
+    @abstractmethod
+    def registerVersion(
+        self, documentId: int, title: str | None, fileName: str, content: bytes,
+    ) -> DocumentRegistration | None:
+        pass

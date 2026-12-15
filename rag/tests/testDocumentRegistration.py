@@ -19,6 +19,12 @@ class DocumentRepositoryStub(DocumentRepositoryPort):
         self.documents.append((title, fileName, content))
         return DocumentRegistration(documentId=1, versionId=2, jobId=3, status="pendente")
 
+    def registerVersion(
+        self, documentId: int, title: str | None, fileName: str, content: bytes,
+    ) -> DocumentRegistration | None:
+        self.documents.append((title, fileName, content))
+        return DocumentRegistration(documentId, versionId=4, jobId=5, status="pendente") if documentId == 1 else None
+
 
 def testRegistersOriginalBytesAndReturnsPendingJob() -> None:
     repository = DocumentRepositoryStub()
@@ -59,3 +65,31 @@ def testAcceptsBothContentSizeBoundaries(size: int) -> None:
     DocumentRegistrationService(repository).registerDocument("Orientações", "orientacoes.txt", content)
 
     assert repository.documents == [("Orientações", "orientacoes.txt", content)]
+
+
+@pytest.mark.parametrize("title", [None, "Orientações revisadas"])
+def testRegistersVersionWithOptionalTitle(title: str | None) -> None:
+    repository = DocumentRepositoryStub()
+
+    result = DocumentRegistrationService(repository).registerVersion(1, title, "revisado.txt", b"texto")
+
+    assert result == DocumentRegistration(1, 4, 5, "pendente")
+    assert repository.documents == [(title, "revisado.txt", b"texto")]
+    assert DocumentRegistrationService(repository).registerVersion(9, None, "revisado.txt", b"texto") is None
+
+
+@pytest.mark.parametrize(("title", "fileName", "content", "message"), [
+    (" ", "revisado.txt", b"a", "título"),
+    ("t\x00", "revisado.txt", b"a", "nulos"),
+    (None, "revisado\x00.txt", b"a", "nulos"),
+    (None, "revisado.txt", b"", "vazio"),
+])
+def testRejectsInvalidVersionBeforePersistence(
+    title: str | None, fileName: str, content: bytes, message: str,
+) -> None:
+    repository = DocumentRepositoryStub()
+
+    with pytest.raises(DocumentRegistrationError, match=message):
+        DocumentRegistrationService(repository).registerVersion(1, title, fileName, content)
+
+    assert repository.documents == []

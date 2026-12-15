@@ -1,6 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 import logging
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, Security
 from fastapi.concurrency import run_in_threadpool
@@ -22,8 +22,6 @@ from ragservice.infrastructure.extraction.documentFormat import (
     UnsupportedDocumentFormat,
     validateDocumentFormat,
 )
-
-
 from ragservice.infrastructure.http.apiErrors import ErrorResponse, apiError
 from ragservice.infrastructure.http.serviceAuthentication import requireServiceToken
 
@@ -90,7 +88,7 @@ def uploadTooLarge() -> HTTPException:
     return apiError(413, "upload_too_large", "O envio excede o limite de 5 MiB por arquivo ou a margem do formulário.")
 
 
-async def readDocumentUpload(request: Request) -> tuple[str, str, bytes]:
+async def readDocumentUpload(request: Request, titleRequired: bool) -> tuple[str | None, str, bytes]:
     mediaType, _ = parse_options_header(request.headers.get("content-type", ""))
     if mediaType.lower() != b"multipart/form-data":
         raise apiError(415, "unsupported_media_type", "Envie o documento como multipart/form-data.")
@@ -106,8 +104,14 @@ async def readDocumentUpload(request: Request) -> tuple[str, str, bytes]:
             raise apiError(400, "invalid_multipart", "O formulário multipart está incompleto.")
         title = form.get("title")
         file = form.get("file")
-        if len(form) != 2 or not isinstance(title, str) or not isinstance(file, UploadFile):
-            raise apiError(422, "invalid_document", "Informe o título e um arquivo.")
+        if (
+            not isinstance(file, UploadFile)
+            or not isinstance(title, str | None)
+            or (titleRequired and title is None)
+            or len(form) != (1 if title is None else 2)
+        ):
+            message = "Informe o título e um arquivo." if titleRequired else "Informe um arquivo e, se quiser, o título."
+            raise apiError(422, "invalid_document", message)
 
         content = await file.read(MAX_DOCUMENT_SIZE_BYTES + 1)
         if len(content) > MAX_DOCUMENT_SIZE_BYTES or parser.bodySize - len(content) > MAX_MULTIPART_OVERHEAD_BYTES:
@@ -120,24 +124,28 @@ async def readDocumentUpload(request: Request) -> tuple[str, str, bytes]:
         await form.close()
 
 
-@router.post(
-    "",
-    status_code=202,
-    response_model=DocumentRegistration,
-    responses={
-        202: {"headers": {"Location": {"description": "Rota de consulta do documento", "schema": {"type": "string"}}}},
-        400: {"model": ErrorResponse},
-        413: {"model": ErrorResponse},
-        415: {"model": ErrorResponse},
-    },
-    openapi_extra={
+DocumentId = Annotated[int, Path(gt=0, le=2**63 - 1)]
+UPLOAD_RESPONSES: dict[int | str, dict[str, Any]] = {
+    202: {"headers": {"Location": {"description": "Rota de consulta do documento", "schema": {"type": "string"}}}},
+    400: {"model": ErrorResponse},
+    413: {"model": ErrorResponse},
+    415: {"model": ErrorResponse},
+}
+
+
+def documentNotFound() -> HTTPException:
+    return apiError(404, "document_not_found", "Documento não encontrado.")
+
+
+def multipartBody(required: list[str]) -> dict[str, Any]:
+    return {
         "requestBody": {
             "required": True,
             "content": {
                 "multipart/form-data": {
                     "schema": {
                         "type": "object",
-                        "required": ["title", "file"],
+                        "required": required,
                         "properties": {
                             "title": {"type": "string"},
                             "file": {"type": "string", "format": "binary"},
@@ -146,18 +154,46 @@ async def readDocumentUpload(request: Request) -> tuple[str, str, bytes]:
                 },
             },
         },
-    },
-)
-async def postDocument(request: Request, response: Response, repository: AdminRepository) -> DocumentRegistration:
-    title, fileName, content = await readDocumentUpload(request)
-    service = DocumentRegistrationService(repository)
+    }
+
+
+async def registerUpload(
+    fileName: str, content: bytes, register: Callable[..., DocumentRegistration | None], *arguments: Any,
+) -> DocumentRegistration | None:
     try:
         await run_in_threadpool(validateDocumentFormat, fileName, content)
-        registration = await run_in_threadpool(service.registerDocument, title, fileName, content)
+        return await run_in_threadpool(register, *arguments)
     except UnsupportedDocumentFormat as error:
         raise apiError(415, "unsupported_document_format", str(error)) from None
     except (InvalidDocumentFormat, DocumentRegistrationError) as error:
         raise apiError(422, "invalid_document", str(error)) from None
+
+
+@router.post(
+    "", status_code=202, response_model=DocumentRegistration, responses=UPLOAD_RESPONSES,
+    openapi_extra=multipartBody(["title", "file"]),
+)
+async def postDocument(request: Request, response: Response, repository: AdminRepository) -> DocumentRegistration:
+    title, fileName, content = await readDocumentUpload(request, titleRequired=True)
+    service = DocumentRegistrationService(repository)
+    registration = await registerUpload(fileName, content, service.registerDocument, title, fileName, content)
+
+    response.headers["Location"] = request.url_for("getDocument", id=registration.documentId).path
+    return registration
+
+
+@router.put(
+    "/{id}", status_code=202, response_model=DocumentRegistration,
+    responses={**UPLOAD_RESPONSES, 404: {"model": ErrorResponse}}, openapi_extra=multipartBody(["file"]),
+)
+async def putDocument(
+    id: DocumentId, request: Request, response: Response, repository: AdminRepository,
+) -> DocumentRegistration:
+    title, fileName, content = await readDocumentUpload(request, titleRequired=False)
+    service = DocumentRegistrationService(repository)
+    registration = await registerUpload(fileName, content, service.registerVersion, id, title, fileName, content)
+    if registration is None:
+        raise documentNotFound()
 
     response.headers["Location"] = request.url_for("getDocument", id=registration.documentId).path
     return registration
@@ -166,10 +202,10 @@ async def postDocument(request: Request, response: Response, repository: AdminRe
 @router.get(
     "/{id}", response_model=DocumentStatus, response_model_exclude_none=True, responses={404: {"model": ErrorResponse}},
 )
-def getDocument(id: Annotated[int, Path(gt=0, le=2**63 - 1)], repository: AdminRepository) -> DocumentStatus:
+def getDocument(id: DocumentId, repository: AdminRepository) -> DocumentStatus:
     document = repository.findDocumentStatus(id)
     if document is None:
-        raise apiError(404, "document_not_found", "Documento não encontrado.")
+        raise documentNotFound()
     return document
 
 

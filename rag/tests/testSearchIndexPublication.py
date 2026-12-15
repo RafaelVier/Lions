@@ -358,3 +358,32 @@ def testRevokesDeletedDocumentImmediatelyAndPurgesItAfterPublication(
     with postgresEngine.connect() as connection:
         document = connection.execute(text("SELECT title, active_version_id, deleted_at IS NOT NULL FROM documents")).one()
     assert tuple(document) == ("Guia", None, True)
+
+
+def testServesActiveVersionUntilNewVersionIsPublished(postgresEngine: Engine, indexDirectory: Path) -> None:
+    first = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    documents = PostgresDocumentRepository(postgresEngine)
+
+    second = documents.registerVersion(first.documentId, None, "revisado.txt", b"revisado")
+    assert second is not None
+    status = documents.findDocumentStatus(first.documentId)
+    assert status is not None
+    assert (status.versionNumber, status.status, status.activeVersionNumber) == (2, "pendente", 1)
+    assert countVersionRows(postgresEngine, first.versionId) == (1, 1, 1)
+    publisher.refresh()
+    assert repository.readCatalog().activeVersions == [SearchVersion(first.documentId, first.versionId, SPEC_DATA)]
+
+    ingestion = PostgresIngestionRepository(postgresEngine)
+    job = ingestion.claimJob()
+    assert job is not None and ingestion.completePreparation(job, PreparedDocument(
+        [DocumentChunk("revisado", 0, None, 0, 8, 1)], vector(1).reshape(1, -1), SPEC,
+    ))
+    publisher.refresh()
+
+    status = documents.findDocumentStatus(first.documentId)
+    assert status is not None
+    assert (status.versionNumber, status.status, status.activeVersionNumber) == (2, "pronto", 2)
+    assert countVersionRows(postgresEngine, first.versionId) == (0, 0, 0)

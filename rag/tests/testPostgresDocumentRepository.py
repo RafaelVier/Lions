@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -6,9 +7,12 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from ragservice.application.service.documentRegistrationService import DocumentRegistrationService
+from ragservice.domain.entity.documentChunk import DocumentChunk
 from ragservice.domain.entity.documentStatus import DocumentStatus
+from ragservice.domain.entity.ingestion import PreparationSpec, PreparedDocument
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
+from ragservice.infrastructure.persistence.postgresIngestionRepository import PostgresIngestionRepository
 from ragservice.main import app
 
 
@@ -140,3 +144,51 @@ def testUpgradesPendingDocumentsFromInitialSchema(postgresEngine: Engine, alembi
         (new.jobId, "pendente", 0, True, None, None),
     ]
     assert stored == b"original"
+
+
+def testRegistersVersionsAndPurgesUnpublishedIntermediateOnes(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    first = repository.registerDocument("Orientações", "base.txt", b"original")
+
+    second = repository.registerVersion(first.documentId, None, "revisado.txt", b"revisado")
+    third = repository.registerVersion(first.documentId, "Orientações revisadas", "final.txt", b"final")
+
+    assert second is not None and third is not None and third.status == "pendente"
+    assert repository.findDocumentStatus(first.documentId) == DocumentStatus(
+        first.documentId, "Orientações revisadas", third.versionId, 3, "final.txt", third.jobId, "pendente",
+    )
+    with postgresEngine.connect() as connection:
+        versions = connection.execute(text("SELECT id FROM document_versions")).scalars().all()
+        jobs = connection.execute(text("SELECT id FROM ingestion_jobs")).scalars().all()
+    assert versions == [third.versionId] and jobs == [third.jobId]
+
+
+def testRejectsVersionOfMissingOrDeletedDocument(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    registration = repository.registerDocument("Orientações", "base.txt", b"original")
+    assert repository.registerVersion(registration.documentId + 1, None, "revisado.txt", b"revisado") is None
+
+    with postgresEngine.begin() as connection:
+        connection.execute(text("UPDATE documents SET deleted_at = now()"))
+
+    assert repository.registerVersion(registration.documentId, None, "revisado.txt", b"revisado") is None
+    assert repository.findDocumentStatus(registration.documentId) is None
+
+
+def testDiscardsPreparationOfVersionReplacedWhileProcessing(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    first = repository.registerDocument("Orientações", "base.txt", b"original")
+    ingestion = PostgresIngestionRepository(postgresEngine)
+    job = ingestion.claimJob()
+    assert job is not None and job.versionId == first.versionId
+
+    replacement = repository.registerVersion(first.documentId, None, "revisado.txt", b"revisado")
+
+    vector = np.eye(1, 384, dtype=np.float32)
+    prepared = PreparedDocument([DocumentChunk("texto", 0, None, 0, 5, 1)], vector, PreparationSpec("e5", "r", 350, 60))
+    assert ingestion.completePreparation(job, prepared) is False
+    assert ingestion.renewLease(job) is False
+    with postgresEngine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM document_chunks")).scalar_one() == 0
+    claimed = ingestion.claimJob()
+    assert replacement is not None and claimed is not None and claimed.versionId == replacement.versionId

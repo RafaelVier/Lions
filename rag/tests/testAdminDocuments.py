@@ -32,6 +32,14 @@ class DocumentRepositoryStub:
         self.documents.append((title, fileName, content))
         return DocumentRegistration(1, 2, 3, "pendente")
 
+    def registerVersion(
+        self, documentId: int, title: str | None, fileName: str, content: bytes,
+    ) -> DocumentRegistration | None:
+        if documentId != 1:
+            return None
+        self.documents.append((title, fileName, content))
+        return DocumentRegistration(1, 4, 5, "pendente")
+
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
@@ -242,3 +250,62 @@ def testRejectsUnsupportedMediaTypeAndMalformedMultipart(
 
     assert response.status_code == statusCode
     assert app.state.documentRepository.documents == []
+
+
+@pytest.mark.parametrize("title", [None, "Orientações revisadas"])
+def testAcceptsNewVersionWithOptionalTitle(client: TestClient, title: str | None) -> None:
+    data = {"title": title} if title is not None else {}
+    response = client.put(
+        f"{DOCUMENTS_URL}/1", headers=ADMIN_HEADERS, data=data, files={"file": ("revisado.txt", b"texto")},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {"documentId": 1, "versionId": 4, "jobId": 5, "status": "pendente"}
+    assert response.headers["location"] == f"{DOCUMENTS_URL}/1"
+    assert app.state.documentRepository.documents == [(title, "revisado.txt", b"texto")]
+
+
+def testRejectsNewVersionOfMissingDocument(client: TestClient) -> None:
+    response = client.put(f"{DOCUMENTS_URL}/9", headers=ADMIN_HEADERS, files={"file": ("revisado.txt", b"texto")})
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "document_not_found"
+
+
+@pytest.mark.parametrize(("data", "files", "statusCode"), [
+    ({}, {"title": (None, "Base")}, 422),
+    ({"title": " "}, {"file": ("revisado.txt", b"texto")}, 422),
+    ({}, {"file": ("revisado.txt", b"")}, 422),
+    ({}, {"file": ("revisado.pdf", b"texto")}, 422),
+    ({}, {"file": ("revisado.exe", b"texto")}, 415),
+])
+def testRejectsInvalidNewVersionBeforePersistence(
+    client: TestClient, data: dict[str, str], files: dict, statusCode: int,
+) -> None:
+    response = client.put(f"{DOCUMENTS_URL}/1", headers=ADMIN_HEADERS, data=data, files=files)
+
+    assert response.status_code == statusCode
+    assert app.state.documentRepository.documents == []
+
+
+def testAuthorizesNewVersionBeforeReadingBody(client: TestClient) -> None:
+    def body() -> Iterator[bytes]:
+        pytest.fail("O upload foi lido antes da autenticação.")
+        yield b""
+
+    response = client.put(
+        f"{DOCUMENTS_URL}/1", headers={"Content-Type": "multipart/form-data; boundary=rag"}, content=body(),
+    )
+    assert response.status_code == 401
+    queryHeaders = {"Authorization": "Bearer query-test"}
+    response = client.put(f"{DOCUMENTS_URL}/1", headers=queryHeaders, files={"file": ("revisado.txt", b"texto")})
+    assert response.status_code == 403
+
+
+def testDocumentsNewVersionInOpenApi(client: TestClient) -> None:
+    put = client.get("/openapi.json").json()["paths"][f"{DOCUMENTS_URL}/{{id}}"]["put"]
+
+    assert put["security"] == [{"AdminBearer": []}]
+    assert put["requestBody"]["content"]["multipart/form-data"]["schema"]["required"] == ["file"]
+    assert "Location" in put["responses"]["202"]["headers"]
+    assert "404" in put["responses"]

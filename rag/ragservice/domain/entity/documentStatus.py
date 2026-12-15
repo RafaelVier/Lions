@@ -12,3 +12,4 @@ class DocumentStatus:
     jobId: int
     status: str
     processingStage: Literal["aguardando_indexacao"] | None = None
+    activeVersionNumber: int | None = None
