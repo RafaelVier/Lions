@@ -15,6 +15,14 @@ describe('readConfig', () => {
     expect(readConfig({ VITE_USE_MOCKS: 'false' }).useMocks).toBe(false);
   });
 
+  it('uses the real API in a production build without VITE_USE_MOCKS', () => {
+    expect(readConfig({ PROD: true }).useMocks).toBe(false);
+  });
+
+  it('keeps the sample data in a production build that asks for it', () => {
+    expect(readConfig({ PROD: true, VITE_USE_MOCKS: 'true' }).useMocks).toBe(true);
+  });
+
   it('strips the trailing slash from the api url', () => {
     expect(readConfig({ VITE_API_URL: '/x/' }).apiUrl).toBe('/x');
   });

@@ -15,11 +15,21 @@ function parseInteger(value: string | undefined, min: number, fallback: number):
   return n >= min ? n : fallback;
 }
 
-export function readConfig(env: Partial<Record<string, string | undefined>>): AppConfig {
+export interface ConfigEnv {
+  PROD?: boolean | undefined;
+  VITE_API_URL?: string | undefined;
+  VITE_USE_MOCKS?: string | undefined;
+  VITE_MOCK_TOKEN_TTL_SECONDS?: string | undefined;
+  VITE_MOCK_DELAY_MS?: string | undefined;
+}
+
+export function readConfig(env: ConfigEnv): AppConfig {
   const rawUrl = env.VITE_API_URL?.trim();
   return {
     apiUrl: rawUrl ? rawUrl.replace(/\/+$/, '') : DEFAULT_API_URL,
-    useMocks: env.VITE_USE_MOCKS !== 'false',
+    // Sem VITE_USE_MOCKS, só o `npm run dev` e os testes usam os dados de exemplo; o build de
+    // produção nunca cai neles sozinho (ex.: se o .env.production ficar fora do build).
+    useMocks: env.VITE_USE_MOCKS === undefined ? !env.PROD : env.VITE_USE_MOCKS !== 'false',
     mockTokenTtlSeconds: parseInteger(
       env.VITE_MOCK_TOKEN_TTL_SECONDS,
       1,

@@ -23,6 +23,8 @@ export type NotificationChannel = 'WHATSAPP' | 'SMS' | 'EMAIL';
 export type NotificationStatus =
   'PENDENTE' | 'ENVIADA' | 'FALHA' | 'AGUARDANDO_CONTATO_MANUAL' | 'CONCLUIDA_MANUALMENTE';
 export type NotificationType =
+  | 'LEMBRETE_7_DIAS'
+  | 'LEMBRETE_1_DIA'
   | 'VENCIMENTO_HOJE'
   | 'ATRASO'
   | 'RESERVA_DISPONIVEL'
@@ -176,6 +178,8 @@ export const NOTIFICATION_STATUS_LABEL: Record<NotificationStatus, string> = {
 };
 
 export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
+  LEMBRETE_7_DIAS: 'Lembrete 7 dias antes do vencimento',
+  LEMBRETE_1_DIA: 'Lembrete 1 dia antes do vencimento',
   VENCIMENTO_HOJE: 'Vencimento hoje',
   ATRASO: 'Atraso',
   RESERVA_DISPONIVEL: 'Reserva disponível',

@@ -5,5 +5,7 @@ dist-ssr
 .github
 .env
 .env.*
+# O build da imagem precisa das variáveis de produção (VITE_USE_MOCKS=false); o arquivo não tem segredos.
+!.env.production
 *.local
 .DS_Store

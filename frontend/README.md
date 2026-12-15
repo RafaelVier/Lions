@@ -36,7 +36,7 @@ Para mudar algo só na sua máquina, crie o arquivo `frontend/.env.local` (ele n
 
 | Variável | Padrão | Para quê |
 |---|---|---|
-| `VITE_USE_MOCKS` | `true` | `true` usa dados de exemplo, `false` usa a API real |
+| `VITE_USE_MOCKS` | `true` no `npm run dev`, `false` no build | `true` usa dados de exemplo, `false` usa a API real |
 | `VITE_API_URL` | `/api/v1` | prefixo das chamadas à API |
 | `VITE_BACKEND_URL` | `http://localhost:8080` | endereço do backend no `npm run dev` |
 | `VITE_MOCK_TOKEN_TTL_SECONDS` | `1800` | validade do token de exemplo (use 120 ou mais) |
@@ -48,9 +48,10 @@ Para usar a API real, coloque `VITE_USE_MOCKS=false` no `.env.local` e reinicie 
 
 O backend atual vem da `main` e já está dentro desta branch, na pasta `backend/`. Todos os endpoints aparecem no Swagger: <http://localhost:8080/swagger-ui.html>.
 
-1. Em um terminal, rode o backend (precisa do Java 21):
+1. Em um terminal, suba o PostgreSQL e rode o backend (precisa do Docker e do Java 21):
    ```bash
    cd backend
+   docker compose -f compose.dev.yaml up -d
    ./gradlew bootRun
    ```
    No Windows: `gradlew.bat bootRun`. Espere aparecer `Started ...Application`.
@@ -59,7 +60,7 @@ O backend atual vem da `main` e já está dentro desta branch, na pasta `backend
 
 Quando o backend mudar na `main`, alguém do front traz a atualização para a branch `frontend` (merge da `main`).
 
-O backend em modo dev usa banco em memória: tudo o que for cadastrado some quando ele é desligado.
+O backend em modo dev usa o PostgreSQL 17 do `compose.dev.yaml` (banco `lionsdb`, usuário e senha `lions`): os cadastros continuam lá depois que ele é desligado.
 
 ## Pastas
 
@@ -157,4 +158,4 @@ location / {
 }
 ```
 
-O `/api` deve chegar ao backend mantendo o prefixo (`/api/v1/...`). O `.env.production` está com `VITE_USE_MOCKS=true` até o backend ter o login pronto.
+O `/api` deve chegar ao backend mantendo o prefixo (`/api/v1/...`). O build de produção usa a API real: o `.env.production` traz `VITE_USE_MOCKS=false` e entra na imagem Docker (exceção no `.dockerignore`). Mesmo sem ele, o build nunca liga os dados de exemplo sozinho.

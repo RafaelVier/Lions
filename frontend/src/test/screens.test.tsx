@@ -106,6 +106,18 @@ describe('telas', () => {
     expect(screen.getAllByRole('button', { name: 'Registrar retirada' }).length).toBeGreaterThan(0);
   });
 
+  it('filters the notification history by the due-date reminders (RF12)', async () => {
+    renderApp('/notificacoes', { role: 'ROLE_ADMIN' });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Histórico' }));
+    const type = screen.getByRole('combobox', { name: 'Tipo' });
+    expect(
+      within(type).getByRole('option', { name: 'Lembrete 7 dias antes do vencimento' }),
+    ).toBeInTheDocument();
+    expect(
+      within(type).getByRole('option', { name: 'Lembrete 1 dia antes do vencimento' }),
+    ).toBeInTheDocument();
+  });
+
   it('answers questions from the help base (RF13/RF14)', async () => {
     renderApp('/ajuda', { role: 'ROLE_OPERATOR' });
     await userEvent.type(screen.getByLabelText('Sua dúvida'), 'como renovar');
