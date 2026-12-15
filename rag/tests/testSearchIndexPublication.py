@@ -387,3 +387,24 @@ def testServesActiveVersionUntilNewVersionIsPublished(postgresEngine: Engine, in
     assert status is not None
     assert (status.versionNumber, status.status, status.activeVersionNumber) == (2, "pronto", 2)
     assert countVersionRows(postgresEngine, first.versionId) == (0, 0, 0)
+
+
+def testDeletesPublishedDocumentThroughRepository(postgresEngine: Engine, indexDirectory: Path) -> None:
+    first = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    documents = PostgresDocumentRepository(postgresEngine)
+    pending = documents.registerVersion(first.documentId, None, "revisado.txt", b"revisado")
+    chunkId = repository.readChunkIds([first.versionId])[0]
+    generation = repository.readCatalog().generation
+    assert pending is not None and generation is not None
+
+    assert documents.deleteDocument(first.documentId) is True
+
+    assert repository.findExcerpts(generation.generationId, [chunkId]) == {}
+    assert countVersionRows(postgresEngine, pending.versionId) == (0, 0, 0)
+    assert countVersionRows(postgresEngine, first.versionId) == (1, 1, 1)
+    publisher.refresh()
+    assert countVersionRows(postgresEngine, first.versionId) == (0, 0, 0)
+    assert documents.findDocumentStatus(first.documentId) is None

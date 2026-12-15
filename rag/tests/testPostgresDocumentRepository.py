@@ -192,3 +192,21 @@ def testDiscardsPreparationOfVersionReplacedWhileProcessing(postgresEngine: Engi
         assert connection.execute(text("SELECT count(*) FROM document_chunks")).scalar_one() == 0
     claimed = ingestion.claimJob()
     assert replacement is not None and claimed is not None and claimed.versionId == replacement.versionId
+
+
+def testDeletesUnpublishedDocumentKeepingOnlyTheRecord(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    registration = repository.registerDocument("Orientações", "base.txt", b"original")
+
+    assert repository.deleteDocument(registration.documentId) is True
+    assert repository.deleteDocument(registration.documentId) is True
+    assert repository.deleteDocument(registration.documentId + 1) is False
+
+    assert repository.findDocumentStatus(registration.documentId) is None
+    assert PostgresIngestionRepository(postgresEngine).claimJob() is None
+    with postgresEngine.connect() as connection:
+        counts = connection.execute(text(
+            "SELECT (SELECT count(*) FROM documents WHERE deleted_at IS NOT NULL), "
+            "(SELECT count(*) FROM document_versions), (SELECT count(*) FROM ingestion_jobs)"
+        )).one()
+    assert tuple(counts) == (1, 0, 0)

@@ -11,6 +11,7 @@ from ragservice.domain.port.documentRepositoryPort import DocumentRepositoryPort
 class DocumentRepositoryStub(DocumentRepositoryPort):
     def __init__(self) -> None:
         self.documents: list[tuple[str, str, bytes]] = []
+        self.deleted: list[int] = []
 
     def findDocumentStatus(self, documentId: int) -> None:
         raise NotImplementedError
@@ -24,6 +25,10 @@ class DocumentRepositoryStub(DocumentRepositoryPort):
     ) -> DocumentRegistration | None:
         self.documents.append((title, fileName, content))
         return DocumentRegistration(documentId, versionId=4, jobId=5, status="pendente") if documentId == 1 else None
+
+    def deleteDocument(self, documentId: int) -> bool:
+        self.deleted.append(documentId)
+        return documentId == 1
 
 
 def testRegistersOriginalBytesAndReturnsPendingJob() -> None:

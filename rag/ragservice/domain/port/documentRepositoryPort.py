@@ -22,3 +22,7 @@ class DocumentRepositoryPort(ABC):
         self, documentId: int, title: str | None, fileName: str, content: bytes,
     ) -> DocumentRegistration | None:
         pass
+
+    @abstractmethod
+    def deleteDocument(self, documentId: int) -> bool:
+        pass

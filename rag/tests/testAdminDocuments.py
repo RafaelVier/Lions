@@ -20,6 +20,7 @@ ADMIN_HEADERS = {"Authorization": "Bearer admin-test"}
 class DocumentRepositoryStub:
     def __init__(self) -> None:
         self.documents: list[tuple[str, str, bytes]] = []
+        self.deleted: list[int] = []
 
     def findDocumentStatus(self, documentId: int) -> DocumentStatus | None:
         if documentId == 2:
@@ -39,6 +40,10 @@ class DocumentRepositoryStub:
             return None
         self.documents.append((title, fileName, content))
         return DocumentRegistration(1, 4, 5, "pendente")
+
+    def deleteDocument(self, documentId: int) -> bool:
+        self.deleted.append(documentId)
+        return documentId == 1
 
 
 @pytest.fixture
@@ -309,3 +314,23 @@ def testDocumentsNewVersionInOpenApi(client: TestClient) -> None:
     assert put["requestBody"]["content"]["multipart/form-data"]["schema"]["required"] == ["file"]
     assert "Location" in put["responses"]["202"]["headers"]
     assert "404" in put["responses"]
+
+
+def testDeletesDocumentIdempotentlyAndRejectsMissingOne(client: TestClient) -> None:
+    for _ in range(2):
+        response = client.delete(f"{DOCUMENTS_URL}/1", headers=ADMIN_HEADERS)
+        assert response.status_code == 204 and response.content == b""
+
+    response = client.delete(f"{DOCUMENTS_URL}/9", headers=ADMIN_HEADERS)
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "document_not_found"
+    assert app.state.documentRepository.deleted == [1, 1, 9]
+
+
+def testDeleteRequiresAdminToken(client: TestClient) -> None:
+    assert client.delete(f"{DOCUMENTS_URL}/1").status_code == 401
+    assert client.delete(f"{DOCUMENTS_URL}/1", headers={"Authorization": "Bearer query-test"}).status_code == 403
+    assert client.delete(f"{DOCUMENTS_URL}/0", headers=ADMIN_HEADERS).status_code == 422
+    assert app.state.documentRepository.deleted == []
+    operation = client.get("/openapi.json").json()["paths"][f"{DOCUMENTS_URL}/{{id}}"]["delete"]
+    assert operation["security"] == [{"AdminBearer": []}]

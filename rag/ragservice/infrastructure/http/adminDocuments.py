@@ -209,6 +209,14 @@ def getDocument(id: DocumentId, repository: AdminRepository) -> DocumentStatus:
     return document
 
 
+@router.delete("/{id}", status_code=204, responses={404: {"model": ErrorResponse}})
+def deleteDocument(id: DocumentId, repository: AdminRepository) -> Response:
+    if not repository.deleteDocument(id):
+        raise documentNotFound()
+    logger.info("documento_excluido documento_id=%d", id)
+    return Response(status_code=204)
+
+
 async def handleDocumentPersistenceError(request: Request, error: DocumentPersistenceError) -> JSONResponse:
     logger.warning("Falha de persistência no banco do RAG.")
     unavailable = adminUnavailable()

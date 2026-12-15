@@ -99,6 +99,26 @@ class PostgresDocumentRepository(DocumentRepositoryPort):
 
         return DocumentRegistration(documentId, versionId, jobId, status)
 
+    def deleteDocument(self, documentId: int) -> bool:
+        try:
+            with self.engine.begin() as connection:
+                row = connection.execute(
+                    text("SELECT deleted_at FROM documents WHERE id = :documentId FOR UPDATE"),
+                    {"documentId": documentId},
+                ).one_or_none()
+                if row is None:
+                    return False
+                if row.deleted_at is None:
+                    # A busca ignora o documento a partir daqui; a versão ativa sai na próxima publicação do índice.
+                    connection.execute(
+                        text("UPDATE documents SET deleted_at = statement_timestamp() WHERE id = :documentId"),
+                        {"documentId": documentId},
+                    )
+                    purgeObsoleteVersions(connection, [documentId])
+        except SQLAlchemyError:
+            raise DocumentPersistenceError("Não foi possível excluir o documento no banco do RAG.") from None
+        return True
+
 
 def documentStatus(row) -> DocumentStatus:
     return DocumentStatus(
