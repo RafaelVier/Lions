@@ -210,3 +210,19 @@ def testDeletesUnpublishedDocumentKeepingOnlyTheRecord(postgresEngine: Engine) -
             "(SELECT count(*) FROM document_versions), (SELECT count(*) FROM ingestion_jobs)"
         )).one()
     assert tuple(counts) == (1, 0, 0)
+
+
+def testListsDocumentsByIdWithoutDeletedOnes(postgresEngine: Engine) -> None:
+    repository = PostgresDocumentRepository(postgresEngine)
+    first, deleted, last = (
+        repository.registerDocument(title, "base.txt", b"texto") for title in ("Primeiro", "Excluído", "Último")
+    )
+    revised = repository.registerVersion(last.documentId, None, "revisado.txt", b"revisado")
+    assert repository.deleteDocument(deleted.documentId)
+
+    page = repository.listDocuments(1, 0)
+    assert [status.documentId for status in page] == [first.documentId]
+    rest = repository.listDocuments(5, first.documentId)
+    assert revised is not None and rest == [DocumentStatus(
+        last.documentId, "Último", revised.versionId, 2, "revisado.txt", revised.jobId, "pendente",
+    )]

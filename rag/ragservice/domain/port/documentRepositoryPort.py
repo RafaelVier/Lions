@@ -26,3 +26,7 @@ class DocumentRepositoryPort(ABC):
     @abstractmethod
     def deleteDocument(self, documentId: int) -> bool:
         pass
+
+    @abstractmethod
+    def listDocuments(self, limit: int, afterId: int) -> list[DocumentStatus]:
+        pass

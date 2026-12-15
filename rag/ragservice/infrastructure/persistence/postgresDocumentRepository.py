@@ -41,6 +41,17 @@ class PostgresDocumentRepository(DocumentRepositoryPort):
 
         return documentStatus(row) if row is not None else None
 
+    def listDocuments(self, limit: int, afterId: int) -> list[DocumentStatus]:
+        try:
+            with self.engine.connect() as connection:
+                rows = connection.execute(
+                    text(DOCUMENT_STATUS_QUERY + "AND d.id > :afterId ORDER BY d.id LIMIT :limit"),
+                    {"afterId": afterId, "limit": limit},
+                ).all()
+        except SQLAlchemyError:
+            raise DocumentPersistenceError("Não foi possível listar os documentos no banco do RAG.") from None
+        return [documentStatus(row) for row in rows]
+
     def registerDocument(self, title: str, fileName: str, content: bytes) -> DocumentRegistration:
         try:
             with self.engine.begin() as connection:

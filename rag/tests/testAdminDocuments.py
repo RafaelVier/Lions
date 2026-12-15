@@ -45,6 +45,13 @@ class DocumentRepositoryStub:
         self.deleted.append(documentId)
         return documentId == 1
 
+    def listDocuments(self, limit: int, afterId: int) -> list[DocumentStatus]:
+        statuses = [
+            DocumentStatus(documentId, "Orientações", documentId + 10, 1, "orientacoes.txt", documentId + 20, "pronto")
+            for documentId in (1, 3, 4)
+        ]
+        return [status for status in statuses if status.documentId > afterId][:limit]
+
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
@@ -334,3 +341,29 @@ def testDeleteRequiresAdminToken(client: TestClient) -> None:
     assert app.state.documentRepository.deleted == []
     operation = client.get("/openapi.json").json()["paths"][f"{DOCUMENTS_URL}/{{id}}"]["delete"]
     assert operation["security"] == [{"AdminBearer": []}]
+
+
+def testListsDocumentsInPagesById(client: TestClient) -> None:
+    first = client.get(DOCUMENTS_URL, headers=ADMIN_HEADERS, params={"limit": 2})
+    assert first.status_code == 200
+    assert [document["documentId"] for document in first.json()["documents"]] == [1, 3]
+    assert first.json()["nextAfterId"] == 3
+    assert first.json()["documents"][0] == {
+        "documentId": 1, "title": "Orientações", "versionId": 11, "versionNumber": 1,
+        "fileName": "orientacoes.txt", "jobId": 21, "status": "pronto",
+    }
+
+    last = client.get(DOCUMENTS_URL, headers=ADMIN_HEADERS, params={"limit": 2, "afterId": 3})
+    assert last.json() == {"documents": [{**first.json()["documents"][0], "documentId": 4, "versionId": 14, "jobId": 24}]}
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"afterId": -1}, {"limit": "x"}])
+def testRejectsInvalidListParameters(client: TestClient, params: dict) -> None:
+    response = client.get(DOCUMENTS_URL, headers=ADMIN_HEADERS, params=params)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_request"
+
+
+def testListRequiresAdminToken(client: TestClient) -> None:
+    assert client.get(DOCUMENTS_URL).status_code == 401
+    assert client.get(DOCUMENTS_URL, headers={"Authorization": "Bearer query-test"}).status_code == 403

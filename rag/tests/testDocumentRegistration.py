@@ -30,6 +30,9 @@ class DocumentRepositoryStub(DocumentRepositoryPort):
         self.deleted.append(documentId)
         return documentId == 1
 
+    def listDocuments(self, limit: int, afterId: int) -> list:
+        raise NotImplementedError
+
 
 def testRegistersOriginalBytesAndReturnsPendingJob() -> None:
     repository = DocumentRepositoryStub()

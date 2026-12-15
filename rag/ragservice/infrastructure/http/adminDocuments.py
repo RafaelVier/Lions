@@ -2,11 +2,12 @@ from collections.abc import AsyncIterator, Callable
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, Security
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, Security
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel
 from python_multipart.multipart import parse_options_header
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -197,6 +198,23 @@ async def putDocument(
 
     response.headers["Location"] = request.url_for("getDocument", id=registration.documentId).path
     return registration
+
+
+class DocumentPage(BaseModel):
+    documents: list[DocumentStatus]
+    nextAfterId: int | None = None
+
+
+@router.get("", response_model=DocumentPage, response_model_exclude_none=True)
+def listDocuments(
+    repository: AdminRepository,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    afterId: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+) -> DocumentPage:
+    documents = repository.listDocuments(limit, afterId)
+    # Uma página cheia indica que pode haver mais documentos depois do último ID.
+    nextAfterId = documents[-1].documentId if len(documents) == limit else None
+    return DocumentPage(documents=documents, nextAfterId=nextAfterId)
 
 
 @router.get(
