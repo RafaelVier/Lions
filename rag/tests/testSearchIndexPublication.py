@@ -269,3 +269,92 @@ def testReindexesDocumentAfterRestartWithNewSpecification(postgresEngine: Engine
     ]
     status = documents.findDocumentStatus(registration.documentId)
     assert status is not None and status.status == "pronto"
+
+
+def addVersion(engine: Engine, documentId: int, versionNumber: int) -> int:
+    with engine.begin() as connection:
+        versionId = connection.execute(text(
+            "INSERT INTO document_versions (document_id, version_number, file_name, content) "
+            "VALUES (:documentId, :versionNumber, 'guia.txt', 'revisado') RETURNING id"
+        ), {"documentId": documentId, "versionNumber": versionNumber}).scalar_one()
+        connection.execute(text("INSERT INTO ingestion_jobs (version_id) VALUES (:versionId)"), {"versionId": versionId})
+    return versionId
+
+
+def countVersionRows(engine: Engine, versionId: int) -> tuple[int, int, int]:
+    with engine.connect() as connection:
+        return tuple(connection.execute(text(
+            "SELECT (SELECT count(*) FROM document_versions WHERE id = :versionId), "
+            "(SELECT count(*) FROM ingestion_jobs WHERE version_id = :versionId), "
+            "(SELECT count(*) FROM document_chunks WHERE version_id = :versionId)"
+        ), {"versionId": versionId}).one())
+
+
+def testReplacesActiveVersionAndPurgesThePreviousOne(postgresEngine: Engine, indexDirectory: Path) -> None:
+    first = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    firstChunk = repository.readChunkIds([first.versionId])[0]
+
+    secondVersion = addVersion(postgresEngine, first.documentId, 2)
+    ingestion = PostgresIngestionRepository(postgresEngine)
+    job = ingestion.claimJob()
+    assert job is not None and job.versionId == secondVersion
+    assert ingestion.completePreparation(job, PreparedDocument(
+        [DocumentChunk("revisado", 0, None, 0, 8, 1)], vector(1).reshape(1, -1), SPEC,
+    ))
+    generation = repository.readCatalog().generation
+    assert generation is not None and firstChunk in repository.findExcerpts(generation.generationId, [firstChunk])
+
+    publisher.refresh()
+
+    assert repository.readCatalog().activeVersions == [SearchVersion(first.documentId, secondVersion, SPEC_DATA)]
+    assert countVersionRows(postgresEngine, first.versionId) == (0, 0, 0)
+    secondChunk = repository.readChunkIds([secondVersion])[0]
+    snapshot = publisher.snapshot()
+    assert snapshot is not None and snapshot.search(vector(1), 5) == [ScoredChunk(secondChunk, 1.0)]
+    status = PostgresDocumentRepository(postgresEngine).findDocumentStatus(first.documentId)
+    assert status is not None and (status.versionId, status.status) == (secondVersion, "pronto")
+
+
+def testKeepsActiveVersionWhenReplacementFails(postgresEngine: Engine, indexDirectory: Path) -> None:
+    first = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    secondVersion = addVersion(postgresEngine, first.documentId, 2)
+    ingestion = PostgresIngestionRepository(postgresEngine)
+    job = ingestion.claimJob()
+    assert job is not None and ingestion.recordFailure(job, "documento_invalido", retryable=False)
+
+    publisher.refresh()
+
+    assert repository.readCatalog().activeVersions == [SearchVersion(first.documentId, first.versionId, SPEC_DATA)]
+    assert countVersionRows(postgresEngine, first.versionId) == (1, 1, 1)
+    assert countVersionRows(postgresEngine, secondVersion) == (1, 1, 0)
+
+
+def testRevokesDeletedDocumentImmediatelyAndPurgesItAfterPublication(
+    postgresEngine: Engine, indexDirectory: Path,
+) -> None:
+    registration = prepareDocument(postgresEngine)
+    repository = PostgresSearchRepository(postgresEngine)
+    publisher = IndexPublisher(repository, FaissIndexStorage(indexDirectory), SPEC_DATA)
+    publisher.refresh()
+    chunkId = repository.readChunkIds([registration.versionId])[0]
+    generation = repository.readCatalog().generation
+    assert generation is not None
+
+    with postgresEngine.begin() as connection:
+        connection.execute(text("UPDATE documents SET deleted_at = now()"))
+    assert repository.findExcerpts(generation.generationId, [chunkId]) == {}
+
+    publisher.refresh()
+
+    snapshot = publisher.snapshot()
+    assert snapshot is not None and snapshot.search(vector(), 5) == []
+    assert countVersionRows(postgresEngine, registration.versionId) == (0, 0, 0)
+    with postgresEngine.connect() as connection:
+        document = connection.execute(text("SELECT title, active_version_id, deleted_at IS NOT NULL FROM documents")).one()
+    assert tuple(document) == ("Guia", None, True)

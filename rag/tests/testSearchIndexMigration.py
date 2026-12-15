@@ -7,7 +7,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from ragservice.domain.entity.documentChunk import DocumentChunk
-from ragservice.domain.entity.ingestion import PreparedDocument, PreparationSpec
+from ragservice.domain.entity.ingestion import ClaimedIngestionJob, PreparedDocument, PreparationSpec
 from ragservice.infrastructure.persistence.postgresDocumentRepository import PostgresDocumentRepository
 from ragservice.infrastructure.persistence.postgresIngestionRepository import PostgresIngestionRepository
 
@@ -16,9 +16,14 @@ from ragservice.infrastructure.persistence.postgresIngestionRepository import Po
 def testUpgradesPreparedDocumentWithoutActivatingIt(postgresEngine: Engine, alembicConfig: Config) -> None:
     documents = PostgresDocumentRepository(postgresEngine)
     registration = documents.registerDocument("Guia", "guia.txt", b"texto")
+    # A reserva atual consulta colunas de revisões posteriores, então o trabalho é reservado direto no banco.
+    with postgresEngine.begin() as connection:
+        connection.execute(text(
+            "UPDATE ingestion_jobs SET status = 'processando', attempt_count = 1, "
+            "lease_expires_at = now() + interval '60 seconds'"
+        ))
     ingestion = PostgresIngestionRepository(postgresEngine)
-    job = ingestion.claimJob()
-    assert job is not None
+    job = ClaimedIngestionJob(registration.jobId, registration.versionId, "guia.txt", b"texto", 1)
     vector = np.eye(1, 384, dtype=np.float32)
     prepared = PreparedDocument(
         [DocumentChunk("texto", 0, None, 0, 5, 1)], vector,

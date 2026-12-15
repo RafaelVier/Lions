@@ -162,3 +162,22 @@ def testRequeuesOnlyJobsPreparedWithAnotherSpecification(postgresEngine: Engine)
     requeued = repository.claimJob()
     assert requeued is not None and (requeued.jobId, requeued.attempt) == (registrations[0].jobId, 1)
     assert repository.completePreparation(requeued, current) is True
+
+
+def testIgnoresJobsOfDeletedDocuments(postgresEngine: Engine) -> None:
+    repository = PostgresIngestionRepository(postgresEngine)
+    prepared = newDocument(postgresEngine)
+    job = repository.claimJob()
+    assert job is not None and repository.completePreparation(job, preparedDocument())
+    newDocument(postgresEngine)
+    with postgresEngine.begin() as connection:
+        connection.execute(text("UPDATE documents SET deleted_at = now()"))
+
+    assert repository.claimJob() is None
+    otherSpecification = replace(preparedDocument().specification, chunkMaxTokens=250)
+    assert repository.requeueOutdated(otherSpecification) == 0
+    with postgresEngine.connect() as connection:
+        status = connection.execute(text(
+            "SELECT status FROM ingestion_jobs WHERE id = :jobId"
+        ), {"jobId": prepared.jobId}).scalar_one()
+    assert status == "processando"

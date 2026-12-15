@@ -44,9 +44,11 @@ class PostgresIngestionRepository(IngestionRepositoryPort):
         # Vetores de outra configuração não podem entrar no índice; a versão volta à fila para ser refeita.
         with self.transaction() as connection:
             versionIds = list(connection.execute(text(
-                "SELECT version_id FROM ingestion_jobs "
-                "WHERE prepared_at IS NOT NULL AND preparation_spec <> CAST(:specification AS jsonb) "
-                "ORDER BY id FOR UPDATE"
+                "SELECT j.version_id FROM ingestion_jobs AS j "
+                "JOIN document_versions AS v ON v.id = j.version_id "
+                "JOIN documents AS d ON d.id = v.document_id AND d.deleted_at IS NULL "
+                "WHERE j.prepared_at IS NOT NULL AND j.preparation_spec <> CAST(:specification AS jsonb) "
+                "ORDER BY j.id FOR UPDATE OF j"
             ), {"specification": json.dumps(asdict(specification))}).scalars())
             if not versionIds:
                 return 0
@@ -77,11 +79,13 @@ class PostgresIngestionRepository(IngestionRepositoryPort):
 
             row = connection.execute(text(
                 "WITH candidate AS ("
-                " SELECT id FROM ingestion_jobs"
-                " WHERE prepared_at IS NULL AND attempt_count < :maxAttempts AND ("
-                "   (status = 'pendente' AND next_attempt_at <= statement_timestamp()) OR"
-                "   (status = 'processando' AND (lease_expires_at IS NULL OR lease_expires_at <= statement_timestamp()))"
-                " ) ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
+                " SELECT j.id FROM ingestion_jobs AS j"
+                " JOIN document_versions AS v ON v.id = j.version_id"
+                " JOIN documents AS d ON d.id = v.document_id AND d.deleted_at IS NULL"
+                " WHERE j.prepared_at IS NULL AND j.attempt_count < :maxAttempts AND ("
+                "   (j.status = 'pendente' AND j.next_attempt_at <= statement_timestamp()) OR"
+                "   (j.status = 'processando' AND (j.lease_expires_at IS NULL OR j.lease_expires_at <= statement_timestamp()))"
+                " ) ORDER BY j.next_attempt_at, j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED"
                 "), claimed AS ("
                 " UPDATE ingestion_jobs AS jobs SET status = 'processando',"
                 " attempt_count = jobs.attempt_count + 1,"

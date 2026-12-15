@@ -9,6 +9,7 @@ from ragservice.domain.entity.search import (
     IndexedVector, IndexGeneration, SearchCatalog, SearchExcerpt, SearchSource, SearchVersion,
 )
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
+from ragservice.infrastructure.persistence.documentPurge import purgeObsoleteVersions
 
 
 DATABASE_ERROR = "Não foi possível acessar os dados de busca no PostgreSQL do RAG."
@@ -33,7 +34,7 @@ class PostgresSearchRepository:
                     "SELECT DISTINCT ON (v.document_id) v.document_id, v.id, j.preparation_spec "
                     "FROM document_versions AS v JOIN ingestion_jobs AS j ON j.version_id = v.id "
                     "JOIN documents AS d ON d.id = v.document_id "
-                    "WHERE j.prepared_at IS NOT NULL AND (j.status = 'processando' "
+                    "WHERE j.prepared_at IS NOT NULL AND d.deleted_at IS NULL AND (j.status = 'processando' "
                     "OR (j.status = 'pronto' AND d.active_version_id = v.id)) "
                     "ORDER BY v.document_id, v.version_number DESC"
                 )).all()
@@ -76,7 +77,7 @@ class PostgresSearchRepository:
                                d.title, c.page_number, c.chunk_index
                         FROM document_chunks AS c
                         JOIN document_versions AS v ON v.id = c.version_id
-                        JOIN documents AS d ON d.id = v.document_id AND d.active_version_id = v.id
+                        JOIN documents AS d ON d.id = v.document_id AND d.active_version_id = v.id AND d.deleted_at IS NULL
                         JOIN ingestion_jobs AS j ON j.version_id = v.id AND j.status = 'pronto'
                         WHERE c.id = ANY(CAST(:chunkIds AS bigint[]))
                     ) AS excerpt ON TRUE
@@ -133,6 +134,7 @@ class PostgresSearchRepository:
                     "UPDATE ingestion_jobs SET status = 'pronto' WHERE status = 'processando' "
                     "AND prepared_at IS NOT NULL AND version_id = ANY(CAST(:versionIds AS bigint[]))"
                 ), {"versionIds": versionIds})
+                purgeObsoleteVersions(connection)
         except SQLAlchemyError:
             raise DocumentPersistenceError(DATABASE_ERROR) from None
         return True
