@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from ragservice.domain.entity.ingestion import ClaimedIngestionJob, PreparedDocument
+from ragservice.domain.entity.ingestion import ClaimedIngestionJob, PreparationSpec, PreparedDocument
 from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
 from ragservice.domain.port.ingestionRepositoryPort import IngestionRepositoryPort
 
@@ -39,6 +39,28 @@ class PostgresIngestionRepository(IngestionRepositoryPort):
                 "SELECT jobs.prepared_at, chunks.embedding FROM ingestion_jobs AS jobs "
                 "CROSS JOIN document_chunks AS chunks LIMIT 0"
             ))
+
+    def requeueOutdated(self, specification: PreparationSpec) -> int:
+        # Vetores de outra configuração não podem entrar no índice; a versão volta à fila para ser refeita.
+        with self.transaction() as connection:
+            versionIds = list(connection.execute(text(
+                "SELECT version_id FROM ingestion_jobs "
+                "WHERE prepared_at IS NOT NULL AND preparation_spec <> CAST(:specification AS jsonb) "
+                "ORDER BY id FOR UPDATE"
+            ), {"specification": json.dumps(asdict(specification))}).scalars())
+            if not versionIds:
+                return 0
+
+            connection.execute(text(
+                "DELETE FROM document_chunks WHERE version_id = ANY(CAST(:versionIds AS bigint[]))"
+            ), {"versionIds": versionIds})
+            connection.execute(text(
+                "UPDATE ingestion_jobs SET status = 'pendente', prepared_at = NULL, preparation_spec = NULL, "
+                "lease_expires_at = NULL, last_error_code = NULL, attempt_count = 0, "
+                "next_attempt_at = statement_timestamp() "
+                "WHERE version_id = ANY(CAST(:versionIds AS bigint[]))"
+            ), {"versionIds": versionIds})
+        return len(versionIds)
 
     def claimJob(self) -> ClaimedIngestionJob | None:
         with self.transaction() as connection:

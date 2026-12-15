@@ -25,6 +25,7 @@ class IngestionWorker:
         self.repository = repository
         self.preparation = preparation
         self.stopRequested = asyncio.Event()
+        self.outdatedRequeued = False
 
     def stop(self) -> None:
         self.stopRequested.set()
@@ -32,6 +33,8 @@ class IngestionWorker:
     async def run(self) -> None:
         while not self.stopRequested.is_set():
             try:
+                if not self.outdatedRequeued:
+                    await self.requeueOutdated()
                 job = await asyncio.to_thread(self.repository.claimJob)
                 if job is not None:
                     await self.processJob(job)
@@ -39,6 +42,13 @@ class IngestionWorker:
             except DocumentPersistenceError:
                 logger.warning("fila_ingestao_indisponivel")
             await waitForEvent(self.stopRequested, IDLE_SECONDS)
+
+    async def requeueOutdated(self) -> None:
+        # A configuração só muda com o reinício, então basta uma execução bem-sucedida por processo.
+        count = await asyncio.to_thread(self.repository.requeueOutdated, self.preparation.specification)
+        self.outdatedRequeued = True
+        if count:
+            logger.info("trabalhos_reenfileirados quantidade=%d", count)
 
     async def processJob(self, job: ClaimedIngestionJob) -> None:
         started = monotonic()

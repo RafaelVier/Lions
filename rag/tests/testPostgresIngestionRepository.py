@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from sqlalchemy import text
@@ -132,3 +134,31 @@ def testBacksOffAndStopsAfterThreeAttempts(postgresEngine: Engine, lastAttemptEx
             "SELECT status, lease_expires_at, last_error_code FROM ingestion_jobs"
         )).one()
     assert result == ("falhou", None, "tentativas_esgotadas" if lastAttemptExpires else "falha_processamento")
+
+
+def testRequeuesOnlyJobsPreparedWithAnotherSpecification(postgresEngine: Engine) -> None:
+    repository = PostgresIngestionRepository(postgresEngine)
+    current = preparedDocument()
+    outdated = PreparedDocument(current.chunks, current.embeddings, replace(current.specification, chunkMaxTokens=250))
+    registrations = []
+    for prepared in (outdated, current):
+        registrations.append(newDocument(postgresEngine))
+        job = repository.claimJob()
+        assert job is not None and repository.completePreparation(job, prepared)
+
+    assert repository.requeueOutdated(current.specification) == 1
+    assert repository.requeueOutdated(current.specification) == 0
+
+    with postgresEngine.connect() as connection:
+        jobs = connection.execute(text(
+            "SELECT id, status, attempt_count, prepared_at, preparation_spec, lease_expires_at, last_error_code "
+            "FROM ingestion_jobs ORDER BY id"
+        )).all()
+        chunkVersions = connection.execute(text("SELECT version_id FROM document_chunks")).scalars().all()
+    assert tuple(jobs[0]) == (registrations[0].jobId, "pendente", 0, None, None, None, None)
+    assert jobs[1].status == "processando" and jobs[1].preparation_spec["chunkMaxTokens"] == 350
+    assert chunkVersions == [registrations[1].versionId]
+
+    requeued = repository.claimJob()
+    assert requeued is not None and (requeued.jobId, requeued.attempt) == (registrations[0].jobId, 1)
+    assert repository.completePreparation(requeued, current) is True

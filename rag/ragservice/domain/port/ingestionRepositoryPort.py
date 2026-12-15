@@ -1,9 +1,13 @@
 from abc import ABC, abstractmethod
 
-from ragservice.domain.entity.ingestion import ClaimedIngestionJob, PreparedDocument
+from ragservice.domain.entity.ingestion import ClaimedIngestionJob, PreparationSpec, PreparedDocument
 
 
 class IngestionRepositoryPort(ABC):
+    @abstractmethod
+    def requeueOutdated(self, specification: PreparationSpec) -> int:
+        pass
+
     @abstractmethod
     def claimJob(self) -> ClaimedIngestionJob | None:
         pass

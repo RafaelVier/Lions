@@ -1,4 +1,6 @@
+import asyncio
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -6,6 +8,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from ragservice.application.service import ingestionWorker
+from ragservice.application.service.ingestionWorker import IngestionWorker
+from ragservice.domain.entity.ingestion import PreparationSpec
+from ragservice.domain.port.documentRepositoryPort import DocumentPersistenceError
+from ragservice.domain.port.ingestionRepositoryPort import IngestionRepositoryPort
 from ragservice.infrastructure.persistence.postgresIngestionRepository import PostgresIngestionRepository
 from ragservice.main import app
 
@@ -21,6 +28,50 @@ def upload(client: TestClient, fileName: str, content: bytes) -> dict:
     assert response.status_code == 202
     assert response.json()["status"] == "pendente"
     return response.json()
+
+
+class RecordingRepository(IngestionRepositoryPort):
+    def __init__(self, failures: int) -> None:
+        self.failures = failures
+        self.calls: list[object] = []
+
+    def requeueOutdated(self, specification: PreparationSpec) -> int:
+        self.calls.append(specification)
+        if self.failures:
+            self.failures -= 1
+            raise DocumentPersistenceError("Banco indisponível.")
+        return 2
+
+    def claimJob(self) -> None:
+        self.calls.append("claim")
+
+    def renewLease(self, job) -> bool:
+        raise AssertionError
+
+    def completePreparation(self, job, prepared) -> bool:
+        raise AssertionError
+
+    def recordFailure(self, job, failureCode: str, retryable: bool) -> bool:
+        raise AssertionError
+
+
+@pytest.mark.parametrize("failures", [0, 1])
+def testRequeuesOutdatedJobsOnceBeforeClaiming(monkeypatch: pytest.MonkeyPatch, failures: int) -> None:
+    monkeypatch.setattr(ingestionWorker, "IDLE_SECONDS", 0)
+    specification = PreparationSpec("e5", "revisao-teste", 250, 60)
+    repository = RecordingRepository(failures)
+    worker = IngestionWorker(repository, SimpleNamespace(specification=specification))
+
+    async def runUntilTwoClaims() -> None:
+        task = asyncio.create_task(worker.run())
+        while repository.calls.count("claim") < 2:
+            await asyncio.sleep(0.01)
+        worker.stop()
+        await task
+
+    asyncio.run(runUntilTwoClaims())
+    assert repository.calls[:failures + 2] == [specification] * (failures + 1) + ["claim"]
+    assert repository.calls.count(specification) == failures + 1
 
 
 def testEnabledIngestionRequiresDatabase(monkeypatch: pytest.MonkeyPatch) -> None:
