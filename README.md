@@ -144,6 +144,8 @@ unset ragQueryToken
 
 O primeiro resultado deve conter `17 dias corridos` e `dia seguinte à retirada`. Cada item de `matches` traz o texto, o `score` de similaridade e `source` com `documentId`, `versionId`, `title`, `pageNumber` e `chunkIndex`. `pageNumber` é `null` para TXT. `topK` é opcional, com padrão 5 e faixa de 1 a 20. A pergunta deve ter conteúdo, até 4096 caracteres e caber no limite de 512 tokens do E5.
 
+Ao mudar `RAG_EMBEDDING_MODEL_NAME`, `RAG_EMBEDDING_MODEL_REVISION`, `RAG_CHUNK_MAX_TOKENS` ou `RAG_CHUNK_OVERLAP_TOKENS`, prepare o modelo novo no cache, se for o caso, e reinicie o serviço. Na inicialização, os documentos preparados com a configuração anterior saem da busca e voltam ao estado `pendente`. O trabalhador os prepara de novo, e cada um volta a `pronto` quando entra no índice. O journal registra `trabalhos_reenfileirados` com a quantidade. Enquanto isso, a busca continua disponível com os documentos já refeitos, e as respostas sobre os demais indicam evidência insuficiente. Com a ingestão desativada, os documentos da configuração anterior ficam fora da busca até que ela seja ativada.
+
 Um índice vazio retorna `200` com `{"matches":[]}`. A busca lista os melhores candidatos disponíveis mesmo para perguntas fora do conteúdo. Confira se o texto contém a informação pedida e use o `score` para interpretar a ordem dos resultados. A rota pode retornar `503` enquanto o índice é carregado ou reconstruído. O sucesso da busca é verificado pelo próprio `POST /api/v1/busca`.
 
 #### Respostas fundamentadas
